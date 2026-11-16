@@ -1,6 +1,11 @@
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
-from songssx_workflow import validate_dimensions, validate_shots, video_references
+from songssx_workflow import GUIDE, GUIDE_IMAGE, SAMPLER, TRIM, prepare, validate, validate_dimensions, validate_shots, video_references
 
 
 def prompt(description):
@@ -50,3 +55,40 @@ class VideoReferences(unittest.TestCase):
         self.assertEqual(video_references(clips, 192, 384), [(2, 2), (0, 8)])
         self.assertEqual(video_references(clips, 144, 336), [(1, 2), (2, 4), (0, 6)])
         self.assertEqual(video_references([dict(start=0, duration=8)] * 2, 0, 192), [(0, 8), (1, 8)])
+
+
+class ImageGuide(unittest.TestCase):
+    def test_short_scene_with_a_real_guide_binding_and_editable_video(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'guide.png').touch()
+            (root / 'motion.mp4').touch()
+            documents = SimpleNamespace(new_json=lambda *_: None)
+            text = prompt('[Shot 1] Retain the movement of <Video 1>.').replace(
+                '<Picture 1> sets the room.', '<Video 1> sets the motion; <Audio 1> is the source mix.')
+            spec = dict(title='Short scene', record_dir='proof', output='candidate.mp4', songssx=dict(
+                width=1280, height=736, seed=7, remote_prefix='video/proof',
+                configuration=dict(high_steps=4, scene_type='dialogue', speed=None, loras=[]),
+                reference_videos=[dict(file='motion.mp4', start=0, duration=107/24)],
+                image_guide=dict(file='guide.png', frame=31),
+                segments=[dict(p='P001', duration=103/24, overlap_frames=0, prompt=text)]))
+            with patch('songssx_workflow.probe', return_value=dict(duration=107/24, audio=[{}])):
+                task = prepare(root, spec, documents)
+                invalid = deepcopy(spec)
+                invalid['songssx']['image_guide']['frame'] = 103
+                with self.assertRaisesRegex(ValueError, '计划保留帧'):
+                    prepare(root, invalid, documents)
+            api, plan, uploads = (task[key] for key in ('workflow', 'video_plan', 'uploads'))
+            outputs = [SimpleNamespace(**item) for item in task['outputs']]
+            self.assertEqual(plan['segments'][0]['generation_frames'], [0, 107])
+            self.assertEqual(plan['segments'][0]['output_frames'], [0, 103])
+            self.assertEqual(api[GUIDE]['inputs']['frame_idx'], 31)
+            self.assertEqual(api[GUIDE]['inputs']['image'], [GUIDE_IMAGE, 0])
+            self.assertEqual(api[SAMPLER]['inputs']['positive'], [GUIDE, 0])
+            self.assertEqual(api[TRIM]['inputs']['output_frames'], 103)
+            validate(api, plan, outputs, uploads)
+            with self.assertRaisesRegex(ValueError, '实际上传目标'):
+                validate(api, plan, outputs, uploads[:-1])
+            api[SAMPLER]['inputs']['positive'] = api[GUIDE]['inputs']['positive']
+            with self.assertRaisesRegex(ValueError, '连到采样条件'):
+                validate(api, plan, outputs, uploads)

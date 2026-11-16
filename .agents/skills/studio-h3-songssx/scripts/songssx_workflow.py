@@ -26,6 +26,7 @@ LOW_STEPS = 6
 LOWRES_SCALE = 0.6
 MAX_SCHEDULER_STEPS = 1_000  # H3's simple scheduler draws from 1,000 distinct sigmas.
 PLANNER, SAMPLER, SAVE = '402', '403', '404'
+ENCODER, GUIDE_IMAGE, GUIDE, DECODE, AUDIO_DECODE, TRIM, VIDEO = map(str, range(409, 416))
 OUTPUT_KEY = 'images'  # ComfyUI PreviewVideo uses this history key.
 STEM = 'MiniMax-H3-Songssx导演台-Selflift-标准版'
 PLANNER_WIDGETS = ('width', 'height', 'generation_seconds', 'timeline_data', 'material_planner_ui')
@@ -198,13 +199,118 @@ def prepare_video_references(root, entries, width, height):
     return clips, paths
 
 
+def image_guide_frames(guide, rows, gap):
+    if gap or len(rows) != 1:
+        raise ValueError('Songssx 单帧 Guide 适用于一个普通 GEN')
+    requested = rows[0]['planned_seconds'] * FPS
+    frames = round(requested)
+    if not math.isclose(requested, frames, rel_tol=0, abs_tol=1e-6):
+        raise ValueError('Songssx 单帧 Guide 的计划时长须对应 24 fps 整数帧')
+    if type(guide['frame']) is not int or not 0 <= guide['frame'] < frames:
+        raise ValueError('Songssx 单帧 Guide 帧号须从 0 起算，并落在计划保留帧内')
+    return frames
+
+
+def image_guide_nodes(timeline, seed, frame, frames, image):
+    # Use the same encoder and SelfLift settings as the finite sampler, with
+    # the native guide applied to the conditioning before either sampling pass.
+    def node(class_type, **inputs):
+        return dict(class_type=class_type, inputs=inputs)
+
+    positive, latent, vae = [ENCODER, 0], [ENCODER, 1], ['36', 0]
+    nodes = {
+        ENCODER: node('MiniMaxH3TimelineEncoder', plan=[PLANNER, 0],
+                      clip=['38', 0], vae=vae, audio_vae=['37', 0],
+                      prompt=timeline['segmentConfig']['segments'][0]['prompt'], ref_image_size='match'),
+        GUIDE_IMAGE: node('LoadImage', image=image),
+        GUIDE: node('MiniMaxH3AddGuide', positive=positive, latent=latent, vae=vae,
+                    frame_idx=frame, image=[GUIDE_IMAGE, 0]),
+        SAMPLER: node('MiniMaxH3TimelineSelfLiftSampler', seed=seed, model=['401', 0],
+                      positive=[GUIDE, 0], negative=[GUIDE, 0], vae=vae, latent_image=latent,
+                      sampler=['255', 0], sigmas=['261', 0], cfg=1.0, transition_step=LOW_STEPS,
+                      lowres_scale=timeline['secondPassLowresScale'], rho=0.0, w_min=.5, w_max=1.0,
+                      upscaler_model=timeline['secondPassModel']),
+        DECODE: node('VAEDecode', samples=[SAMPLER, 0], vae=vae),
+    }
+    clips = timeline['videoClips']
+    if clips and not timeline['videoAudioEnabled']:
+        nodes[TRIM] = node('ImageFromBatch', image=[DECODE, 0], batch_index=0, length=frames)
+        audio = {}
+    else:
+        if any(clip['hasAudio'] for clip in clips):
+            source_audio = [ENCODER, 2]
+        else:
+            nodes[AUDIO_DECODE] = node('VAEDecodeAudio', samples=[SAMPLER, 0], vae=['37', 0])
+            source_audio = [AUDIO_DECODE, 0]
+        nodes[TRIM] = node('MiniMaxH3FiniteOutputTrim', images=[DECODE, 0],
+                           audio=source_audio, output_frames=frames)
+        audio = {'audio': [TRIM, 1]}
+    nodes[VIDEO] = node('CreateVideo', images=[TRIM, 0], fps=FPS, **audio)
+    return nodes
+
+
+def add_guide_canvas(canvas, guide_nodes):
+    """Expand the finite sampler in the per-task canvas as well as in its API."""
+    replaced = int(SAMPLER)
+    removed = {link[0] for link in canvas['links'] if replaced in (link[1], link[3])}
+    canvas['links'] = [link for link in canvas['links'] if link[0] not in removed]
+    canvas['nodes'] = [node for node in canvas['nodes'] if node['id'] != replaced]
+    nodes = {str(node['id']): node for node in canvas['nodes']}
+    for node in nodes.values():
+        for output in node.get('outputs', []):
+            output['links'] = [link for link in output.get('links') or [] if link not in removed] or None
+
+    ports = {
+        ENCODER: ('CONDITIONING', 'LATENT', 'AUDIO', 'AUDIO'),
+        GUIDE_IMAGE: ('IMAGE', 'MASK'), GUIDE: ('CONDITIONING',), SAMPLER: ('LATENT',),
+        DECODE: ('IMAGE',), AUDIO_DECODE: ('AUDIO',), TRIM: ('IMAGE', 'AUDIO'), VIDEO: ('VIDEO',),
+    }
+    if guide_nodes[TRIM]['class_type'] == 'ImageFromBatch':
+        ports[TRIM] = ('IMAGE',)
+    positions = {ENCODER: (1680, 700), GUIDE_IMAGE: (1680, 1250), GUIDE: (2080, 1000),
+                 SAMPLER: (2440, 700), DECODE: (2820, 700), AUDIO_DECODE: (2820, 950),
+                 TRIM: (3120, 700), VIDEO: (3420, 700)}
+    for key, spec in guide_nodes.items():
+        widgets = {name: value for name, value in spec['inputs'].items() if not isinstance(value, list)}
+        if key == SAMPLER:
+            # ComfyUI renders a seed control widget immediately after seed.
+            values = [widgets['seed'], 'fixed', *[value for name, value in widgets.items() if name != 'seed']]
+        else:
+            values = list(widgets.values())
+        node = dict(id=int(key), type=spec['class_type'], pos=list(positions[key]),
+                    size=[310, 340] if key in (ENCODER, SAMPLER) else [270, 160],
+                    mode=0, flags={}, order=len(canvas['nodes']), properties={},
+                    inputs=[], outputs=[dict(name=kind, type=kind, links=None) for kind in ports[key]],
+                    widgets_values=values, widgets_values_named=widgets)
+        canvas['nodes'].append(node)
+        nodes[key] = node
+    nodes[SAVE]['pos'] = [3740, 700]
+    nodes[SAVE]['inputs'] = []
+    for key, spec in {**guide_nodes, SAVE: {'inputs': {'video': [VIDEO, 0]}}}.items():
+        for name, value in spec['inputs'].items():
+            if not isinstance(value, list):
+                continue
+            source, slot = value
+            output = nodes[source]['outputs'][slot]
+            canvas['last_link_id'] += 1
+            link = canvas['last_link_id']
+            sockets = nodes[key]['inputs']
+            canvas['links'].append([link, int(source), slot, int(key), len(sockets), output['type']])
+            sockets.append(dict(name=name, type=output['type'], link=link))
+            output['links'] = [*(output['links'] or []), link]
+    canvas['last_node_id'] = max(node['id'] for node in canvas['nodes'])
+
+
 def validate(workflow, video_plan, outputs, uploads):
     planner, sampler, save = (workflow[key] for key in (PLANNER, SAMPLER, SAVE))
-    if ([node['class_type'] for node in (planner, sampler, save)] !=
-            ['MiniMaxH3TimelinePlanner', 'MiniMaxH3FiniteSegmentVideoSampler', 'SaveVideo']
-            or sampler['inputs']['finite_plan'] != [PLANNER, 2]
-            or save['inputs']['video'] != [SAMPLER, 1] or save['inputs']['format'] != 'mp4'
+    guide = video_plan.get('image_guide')
+    if (planner['class_type'] != 'MiniMaxH3TimelinePlanner' or save['class_type'] != 'SaveVideo'
+            or save['inputs']['format'] != 'mp4'
             or any(name in planner['inputs'] for name in ('import_preset', 'prompt_index'))):
+        raise ValueError('Songssx 须连接完整的生成计划并保存一个 MP4')
+    if guide is None and (sampler['class_type'] != 'MiniMaxH3FiniteSegmentVideoSampler'
+                          or sampler['inputs']['finite_plan'] != [PLANNER, 2]
+                          or save['inputs']['video'] != [SAMPLER, 1]):
         raise ValueError('Songssx 须连接完整的生成计划并保存一个 MP4')
     if (len(outputs) != 1 or (outputs[0].node_id, outputs[0].output_key, outputs[0].index) != (SAVE, OUTPUT_KEY, 0)
             or Path(outputs[0].path).suffix.lower() != '.mp4'):
@@ -241,6 +347,14 @@ def validate(workflow, video_plan, outputs, uploads):
     expected_paths = {(PLANNER, 'timeline_data', (kind, index, 'file'))
                       for kind in asset_ids for index in range(len(timeline[kind]))}
     expected_paths.update((PLANNER, 'timeline_data', ('videoClips', i, 'file')) for i in range(len(clips)))
+    if guide is not None:
+        guide_frames = image_guide_frames(guide, mapping, gap)
+        image = workflow.get(GUIDE_IMAGE, {}).get('inputs', {}).get('image')
+        expected_nodes = image_guide_nodes(timeline, sampler['inputs']['seed'], guide['frame'], guide_frames, image)
+        if (not image or save['inputs']['video'] != [VIDEO, 0]
+                or any(workflow.get(key) != value for key, value in expected_nodes.items())):
+            raise ValueError('Songssx 单帧 Guide 须从指定图片连到采样条件并保存计划帧数')
+        expected_paths.add((GUIDE_IMAGE, 'image', ()))
     paths = {(item['node'], item['input'], tuple(item.get('json-path', ()))) for item in uploads}
     if (any(len(ids) != len(timeline[kind]) for kind, ids in asset_ids.items())
             or len(uploads) != len(expected_paths) or paths != expected_paths):
@@ -270,7 +384,7 @@ def validate(workflow, video_plan, outputs, uploads):
                 or (index == 1 and start != 0) or (index > 1 and overlap >= previous_length)
                 or end <= previous or end - start != aligned_frames(row['planned_seconds'], overlap)
                 or row['overlap_frames'] != overlap or row['generation_frames'] != [start, end]
-                or row['output_frames'] != [previous, end]):
+                or row['output_frames'] != [previous, guide_frames if guide is not None else end]):
             raise ValueError(f'GEN {index} 的 P 标识、时间线或接续帧与计划不一致')
         prompt = item['prompt']
         findings = format_findings(prompt, mode='r2v', duration=(end - start) / FPS)
@@ -284,7 +398,7 @@ def validate(workflow, video_plan, outputs, uploads):
             raise ValueError(f'GEN {index} 最多参考 3 段视频，每段须为 2 至 15 秒，合计不超过 15 秒')
         used_videos.update(slot for slot, _ in videos)
         paired_audios = sum(clips[slot]['hasAudio'] for slot, _ in videos) if video_audio else 0
-        minimum_images = 0 if gap or videos else 1
+        minimum_images = 0 if gap or videos or guide is not None else 1
         for kind, label, minimum, maximum, paired in (
             ('images', 'Picture', minimum_images, 9, 0), ('audios', 'Audio', 0, 3, paired_audios),
         ):
@@ -297,7 +411,7 @@ def validate(workflow, video_plan, outputs, uploads):
         video_labels = {int(number) for number in re.findall(r'<Video (\d+)>', prompt)}
         if video_labels != set(range(1, len(videos) + 1)):
             raise ValueError(f'GEN {index} 的 Video 提示词标签与实际参考素材不符')
-        if len(item['images']) + len(item['audios']) + len(videos) > 12:
+        if len(item['images']) + len(item['audios']) + len(videos) + (guide is not None) > 12:
             raise ValueError(f'GEN {index} 的参考文件合计不能超过 12 个')
         validate_shots(prompt, index, end - start, overlap)
         identities.add(row['p'])
@@ -344,7 +458,7 @@ def prepare(root, spec, documents):
     legacy_fields = {'reference_image_center_crop', 'lowres_scale'}
     unknown = options.keys() - {
         'width', 'height', 'seed', 'remote_prefix', 'segments', 'configuration',
-        'gap_repair', 'reference_videos', 'video_audio_enabled',
+        'gap_repair', 'reference_videos', 'video_audio_enabled', 'image_guide',
     } - legacy_fields
     if unknown:
         raise ValueError('未知 Songssx 配置字段：' + '、'.join(sorted(unknown)))
@@ -457,6 +571,22 @@ def prepare(root, spec, documents):
     nodes[PLANNER]['widgets_values_named'] = dict(zip(PLANNER_WIDGETS, nodes[PLANNER]['widgets_values'], strict=True))
     nodes[SAMPLER]['widgets_values'][0] = seed
     nodes[SAVE]['widgets_values'][0] = prefix
+    if 'image_guide' in options:
+        guide = options['image_guide']
+        if not isinstance(guide, dict) or guide.keys() != {'file', 'frame'} or 'configuration' not in options:
+            raise ValueError('Songssx 单帧 Guide 须提供 file、frame 和现行采样 configuration')
+        frames = image_guide_frames(guide, rows, 'gap_repair' in options)
+        path = input_file(root, guide['file'])
+        if path.suffix.lower() not in REFERENCE_EXTENSIONS['images']:
+            raise ValueError('Songssx 单帧 Guide 须使用支持的图片格式')
+        uploads.append(dict(file=str(path), node=GUIDE_IMAGE, input='image',
+                            subfolder=record.name, **{'response-name': '上传响应-图像Guide.json'}))
+        plan['image_guide'] = {'frame': guide['frame']}
+        rows[0]['output_frames'][1] = frames
+        guide_nodes = image_guide_nodes(timeline, seed, guide['frame'], frames, f'待上传/guide{path.suffix.lower()}')
+        api.update(guide_nodes)
+        api[SAVE]['inputs']['video'] = [VIDEO, 0]
+        add_guide_canvas(canvas, guide_nodes)
     documents.new_json(record / '任务.workflow.json', canvas)
     documents.new_json(record / '任务.api.json', api)
     return dict(project=str(root), task_type=TASK_TYPE, title=spec['title'], workflow=api,
