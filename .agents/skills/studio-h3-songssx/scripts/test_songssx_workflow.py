@@ -5,7 +5,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from songssx_workflow import GUIDE, GUIDE_IMAGE, SAMPLER, TRIM, prepare, validate, validate_dimensions, validate_shots, video_references
+from songssx_workflow import (GUIDE, GUIDE_IMAGE, SAMPLER, SAVE, TRIM, loop_node_ids, prepare, validate,
+                              validate_dimensions, validate_shots, video_references)
 
 
 def prompt(description):
@@ -91,4 +92,48 @@ class ImageGuide(unittest.TestCase):
                 validate(api, plan, outputs, uploads[:-1])
             api[SAMPLER]['inputs']['positive'] = api[GUIDE]['inputs']['positive']
             with self.assertRaisesRegex(ValueError, '连到采样条件'):
+                validate(api, plan, outputs, uploads)
+
+    def test_multi_gen_guides_share_a_scene_and_keep_an_unguided_gen(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for file in ('first.png', 'third.png', 'motion.mp4'):
+                (root / file).touch()
+            docs = {}
+            documents = SimpleNamespace(new_json=lambda path, obj: docs.update({path.name: obj}))
+            text = prompt('[Shot 1] Follow <Video 1>.').replace(
+                '<Picture 1> sets the room.', '<Video 1> sets motion; <Audio 1> is the source mix.')
+            spec = dict(title='Multi GEN', record_dir='proof', output='scene.mp4', songssx=dict(
+                width=1280, height=736, seed=7, remote_prefix='video/proof',
+                configuration=dict(high_steps=4, scene_type='dialogue', speed=None, loras=[]),
+                reference_videos=[dict(file='motion.mp4', start=i*107/24, duration=107/24) for i in range(3)],
+                segments=[dict(p=f'P{i:03d}', duration=4, overlap_frames=0, prompt=text) for i in range(1,4)]))
+            for index,file in ((0,'first.png'), (2,'third.png')):
+                spec['songssx']['segments'][index]['first_frame_guide'] = file
+            with patch('songssx_workflow.probe', return_value=dict(duration=107/24, audio=[{}])):
+                task = prepare(root, spec, documents)
+                spec['songssx']['segments'][2]['overlap_frames'] = 1
+                with self.assertRaisesRegex(ValueError, '0 帧入段重叠'):
+                    prepare(root, spec, documents)
+            api, plan, uploads = (task[key] for key in ('workflow', 'video_plan', 'uploads'))
+            outputs = [SimpleNamespace(**item) for item in task['outputs']]
+            validate(api, plan, outputs, uploads)
+            self.assertEqual([row.get('first_frame_guide', False) for row in plan['segments']], [True, False, True])
+            load1, load3 = (loop_node_ids(i)[2] for i in (1,3))
+            files = {entry['node']: Path(entry['file']).name for entry in uploads}
+            self.assertEqual((files[load1], files[load3]), ('first.png', 'third.png'))
+            guide1 = loop_node_ids(1)[3]
+            _, encoder2, _, guide2, prep2, _, archive2 = loop_node_ids(2)
+            _, _, _, guide3, prep3, _, archive3 = loop_node_ids(3)
+            self.assertNotIn(guide2, api)
+            self.assertEqual(api[prep2]['inputs']['positive'], [encoder2, 0])
+            self.assertEqual(api[prep3]['inputs']['positive'], [guide3, 0])
+            self.assertEqual(api[prep3]['inputs']['loop_state'], [archive2, 0])
+            self.assertEqual(api[SAMPLER]['inputs']['state'], [archive3, 0])
+            self.assertEqual(api[SAVE]['inputs']['video'], [SAMPLER, 1])
+            self.assertEqual(len(outputs), 1)
+            canvas = docs['任务.workflow.json']
+            self.assertEqual(sum(node['type'] == 'MiniMaxH3AddGuide' for node in canvas['nodes']), 2)
+            api[prep3]['inputs']['positive'] = [guide1, 0]
+            with self.assertRaisesRegex(ValueError, '各自 GEN'):
                 validate(api, plan, outputs, uploads)

@@ -69,7 +69,7 @@ def set_scene_playback(project, scene, output, issues):
 def songssx_contexts(project, data, workflow, segments, context_for, media_url=None):
     from project_paths import project_file, scope_workspace, SHARED_DIRECTORY
     from project_resources import resolve_file
-    from songssx_workflow import GUIDE, GUIDE_IMAGE, PLANNER, video_references
+    from songssx_workflow import GUIDE, GUIDE_IMAGE, PLANNER, loop_node_ids, video_references
 
     timeline = json.loads(workflow[PLANNER]['inputs']['timeline_data'])
     prepared = timeline if workflow is data['workflow'] else json.loads(data['workflow'][PLANNER]['inputs']['timeline_data'])
@@ -89,6 +89,11 @@ def songssx_contexts(project, data, workflow, segments, context_for, media_url=N
         if GUIDE in workflow:
             binding = next(item for item in data['uploads'] if item['node'] == GUIDE_IMAGE and item['input'] == 'image')
             frame = workflow[GUIDE]['inputs']['frame_idx']
+            references.append((binding['file'], f'图像 Guide · 帧 {frame}', 'image'))
+        elif row.get('first_frame_guide'):
+            image, guide = loop_node_ids(row['gen'])[2:4]
+            binding = next(item for item in data['uploads'] if item['node'] == image and item['input'] == 'image')
+            frame = workflow[guide]['inputs']['frame_idx']
             references.append((binding['file'], f'图像 Guide · 帧 {frame}', 'image'))
         clips = timeline.get('videoClips', [])
         audio_index = len(gen.get('audios', []))
