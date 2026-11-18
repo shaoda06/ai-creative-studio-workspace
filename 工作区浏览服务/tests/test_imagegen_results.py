@@ -274,7 +274,7 @@ class NativeImageTests(unittest.TestCase):
                 body = (self.project / job['draft']).read_text()
                 self.assertIn('### 生成记录-001', body)
                 self.assertIn(self.spec['prompt'], body)
-                self.assertEqual(job['executor'], dict(model='gpt-6-luna', reasoning_effort='medium', fork_turns='none'))
+                self.assertEqual(job['executor'], dict(model='gpt-6.1-terra', reasoning_effort='low', fork_turns='none'))
 
     def test_approved_native_reference_does_not_require_a_qwen_seed(self):
         self.prepare()

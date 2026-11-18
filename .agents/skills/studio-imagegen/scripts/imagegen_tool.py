@@ -6,7 +6,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'studio-image-processing/scripts'))
 from image_files import png, store_png
 
-EXECUTOR = {'model': 'gpt-6-luna', 'reasoning_effort': 'medium', 'fork_turns': 'none'}
+EXECUTOR = {'model': 'gpt-6.1-terra', 'reasoning_effort': 'low', 'fork_turns': 'none'}
 
 
 def validate_inputs(prompt, references):
