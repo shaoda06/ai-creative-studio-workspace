@@ -258,9 +258,9 @@ export function ShowcaseExamples({ category }: { category: string }) {
         <AssetMediaCard title="A001 · 已采用示例" item={{ ...thumbnailRecord, version: 'V002' }} revision={1} formal compact />
         <AssetMediaCard title="A002 · 无图示例" item={{}} revision={1} compact />
       </ComponentExample>
-      <ComponentExample title="音视频卡片与试听" rule="试听播放 2 秒轻提示音，可暂停。卡片可显示分类标签和分秒时长。视频入口打开公共预览。无音频时按钮禁用。" usage="参考音视频、Chloe 共用声音">
+      <ComponentExample title="音视频卡片与试听" rule="试听播放 2 秒轻提示音，可暂停。卡片可显示时长和分类标签。视频入口打开公共预览。无音频时按钮禁用。" usage="参考音视频、Chloe 共用声音">
         <ReferenceMediaCard item={{ kind: 'reference', name: audio.name, media: audio }} audio
-          metadata={<><span className="status-badge status-blue">背景音乐</span><span>{formatAudioDuration(2)}</span></>}
+          metadata={<><span>{formatAudioDuration(2)}</span><span className="status-badge status-blue">背景音乐</span></>}
           playing={sound.playingId === 'sample'} progress={sound.progress} onPlay={() => sound.toggle('sample', audio.url!)} onSelect={() => setPreview(audio)} />
         <ReferenceMediaCard item={{ kind: 'reference', name: video.name, media: video, approvalHtml: '<span class="status-badge status-gray">示例</span>' }} audio={false} playing={false} progress={0} onPlay={() => setPreview(video)} onSelect={() => setPreview(video)} />
         <FileActions url={video.url} downloadOnly />
@@ -270,7 +270,7 @@ export function ShowcaseExamples({ category }: { category: string }) {
         <button onClick={() => setVideoOnlyPreview(true)}>打开仅播放预览</button><FileActions url={video.url} downloadOnly />
         {videoOnlyPreview && <Preview project="" item={video} revision={1} close={() => setVideoOnlyPreview(false)} />}
       </ComponentExample>
-      <ComponentExample title="紧凑声音参考" rule="标题、试听按钮与右侧时长同排。时长用分秒显示，秒数保留两位小数。长标题省略并提供完整提示，时长未知显示未取得。" usage="Chloe声音当前采用、其他版本与模特声音信息">
+      <ComponentExample title="紧凑声音参考" rule="标题、试听按钮与右侧时长同排。秒数保留两位小数，有整分钟时显示分钟。长标题省略并提供完整提示，时长未知显示未取得。" usage="Chloe声音当前采用、其他版本与模特声音信息">
         <AudioReferenceCard name="AUD-SAMPLE@V001" duration={4} playing={sound.playingId==='reference'} progress={sound.currentId==='reference' ? sound.progress : 0} onPlay={()=>sound.toggle('reference',audio.url!)} />
         <AudioReferenceCard name="长声音标题用于检查容器边界LongAudioReferenceLongAudioReference@V002" duration={null} playing={sound.playingId==='long-reference'} progress={sound.currentId==='long-reference' ? sound.progress : 0} onPlay={()=>sound.toggle('long-reference',audio.url!)} />
       </ComponentExample>

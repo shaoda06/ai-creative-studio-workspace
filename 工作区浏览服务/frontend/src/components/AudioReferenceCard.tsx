@@ -6,8 +6,8 @@ export function formatAudioDuration(duration: number | null) {
   if (duration === null) return '未取得';
   const centiseconds = Math.round(duration * 100);
   const minutes = Math.floor(centiseconds / 6000);
-  const seconds = ((centiseconds % 6000) / 100).toFixed(2).padStart(5, '0');
-  return `${minutes}分${seconds}秒`;
+  const seconds = ((centiseconds % 6000) / 100).toFixed(2);
+  return minutes ? `${minutes}分${seconds.padStart(5, '0')}秒` : `${seconds}秒`;
 }
 
 export function AudioReferenceCard({name,duration,playing,progress,onPlay}: {

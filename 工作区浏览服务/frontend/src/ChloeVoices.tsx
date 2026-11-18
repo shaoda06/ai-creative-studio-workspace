@@ -52,7 +52,7 @@ export function ChloeVoices({ workspaceQuery }: { workspaceQuery: UseQueryResult
       const name = `${item.id} · ${item.name}`;
       const duration = item.reference ? formatAudioDuration(item.reference.duration) : '暂无试听音频';
       return <ReferenceMediaCard key={item.id} audio item={{kind:'reference',name,media:item.media ? {...item.media,name} : undefined}}
-        metadata={<><VoiceTypeBadge type={item.type} /><span>{duration}</span></>}
+        metadata={<><span>{duration}</span><VoiceTypeBadge type={item.type} /></>}
         playing={audio.playingId===item.id} progress={audio.currentId===item.id ? audio.progress : 0}
         onPlay={()=>audio.toggle(item.id,item.media!.url!)} onSelect={()=>navigate(`${page}?${list}&voice=${encodeURIComponent(item.id)}`)} />;
     })}</div> : <p className="muted">暂无声音资料。</p>)}

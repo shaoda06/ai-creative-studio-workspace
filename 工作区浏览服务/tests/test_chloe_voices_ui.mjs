@@ -69,7 +69,7 @@ try {
   assert.equal(await voiceCards.count(),24);
   const rowTops=await voiceCards.evaluateAll(cards=>cards.map(card=>card.getBoundingClientRect().top));
   assert.equal(new Set(rowTops).size,12);
-  assert.deepEqual(await voiceCards.nth(0).locator('.reference-media-metadata > span').allTextContents(),['人物声音参考','0分01.00秒']);
+  assert.deepEqual(await voiceCards.nth(0).locator('.reference-media-metadata > span').allTextContents(),['1.00秒','人物声音参考']);
   assert.equal(await voiceCards.nth(3).getByText('1分00.00秒',{exact:true}).count(),1);
   const filterColors=await filters.locator('.status-badge').evaluateAll(badges=>badges.map(badge=>getComputedStyle(badge).backgroundColor));
   assert.equal(new Set(filterColors).size,4);
