@@ -1,5 +1,6 @@
 import { useChloeScope } from './chloeScope';
 import { chloeVideoStatuses } from './chloeVideoStatuses';
+import { chloeVideoSearchField, matchesChloeVideoId } from './chloeVideoSearch';
 import { useState } from 'react';
 import { useChloeProductionAccess } from './chloeProductionAccess';
 import { Link } from 'react-router-dom';
@@ -12,6 +13,11 @@ import { ProductionAccessContext } from './components/ProductionAccess';
 import { Breadcrumbs, BreadcrumbActionsContext, BreadcrumbSelectorContext } from './components/Breadcrumbs';
 import { PageCheckStatus } from './components/PageCheckStatus';
 import { TaskApiContext } from './components/TaskApiContext';
+
+const listSearch = {
+  ...chloeVideoSearchField,
+  matches: (item: FileItem, input: string) => matchesChloeVideoId(item.name.split('-', 1)[0], input),
+};
 
 export function ChloeProduction({ title, baseUrl, selected, onSelect }: {
   title: string; baseUrl: string; selected: string | null; onSelect: (value: string | null) => void;
@@ -35,7 +41,7 @@ export function ChloeProduction({ title, baseUrl, selected, onSelect }: {
     <section className="panel">
     <Result page loading={list.isPending} error={list.error} retry={list.refetch} retrying={list.isFetching} />
     <TaskApiContext value={taskApi}>
-      {videos && <ProductionWorkbench showHeadingDownloads={false} inlineListHeading workStatusLabels={chloeVideoStatuses} project={selected || baseUrl} items={videos} selected={selected} onSelect={onSelect} revision={0}
+      {videos && <ProductionWorkbench showHeadingDownloads={false} inlineListHeading workStatusLabels={chloeVideoStatuses} listSearch={listSearch} project={selected || baseUrl} items={videos} selected={selected} onSelect={onSelect} revision={0}
         statistics={{ total: videos.length, completed: 0, notStarted: 0, running: 0 }} />}
     </TaskApiContext>
     </section>

@@ -1,5 +1,6 @@
 import { useChloeScope } from './chloeScope';
 import { chloeVideoStatuses } from './chloeVideoStatuses';
+import { chloeVideoSearchField, matchesChloeVideoId } from './chloeVideoSearch';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -19,6 +20,7 @@ import { CopyButton } from './components/CopyButton';
 import { DownloadButton } from './components/DownloadButton';
 import { FilePicker } from './components/FilePicker';
 import { LinkButton } from './components/LinkButton';
+import { SearchField } from './components/SearchField';
 import { useNotify } from './components/Notifications';
 import './ChloePublication.css';
 import './components/EpisodeProduction.css';
@@ -72,23 +74,27 @@ export function ChloePublication({ title, baseUrl, selected, onSelect }: {
   title: string; baseUrl: string; selected: string | null; onSelect: (value: string | null) => void;
 }) {
   const { workspacePage } = useChloeScope();
+  const [listInput, setListInput] = useState('');
   const access = useChloeProductionAccess(baseUrl, selected);
   const list = useQuery({ queryKey: ['chloe-publication', baseUrl], queryFn: ({ signal }) => get<Video[]>(`${baseUrl}/publication-videos`, signal), enabled: !selected, refetchInterval: 15000 });
+  const videos = list.data?.filter(video => matchesChloeVideoId(video.id, listInput))
+    .sort((a, b) => b.id.localeCompare(a.id, undefined, { numeric: true }));
   return <>
     <PageHeader stacked title={title} actions={<Link to={workspacePage}>返回项目列表</Link>}>
       <Breadcrumbs items={[{ label: '成片与发布', onClick: selected ? () => onSelect(null) : undefined }, ...(selected ? [{ label: selected }] : [])]} />
     </PageHeader>
     {selected ? <PublicationDetail key={`${baseUrl}/${selected}`} baseUrl={baseUrl} project={selected} /> : <section className="panel" aria-label="成片与发布">
       <div className="production-list-heading"><h2>作品列表</h2>
+        <SearchField {...chloeVideoSearchField} size="compact" value={listInput} onChange={setListInput} />
         {list.data && <div className="production-statistics" aria-label="作品发布统计"><span>共 <strong>{list.data.length}</strong> 部</span>
           {chloeVideoStatuses.map(status => <span key={status}>{status} <strong>{list.data.filter(video => video.status === status).length}</strong> 部</span>)}
         </div>}
       </div>
       <PageCheckStatus queries={[list]} />
       <Result loading={list.isPending} error={list.error} retry={list.refetch} retrying={list.isFetching} />
-      {list.data && (list.data.length ? <ProductionAccessContext value={access}><div className="episode-grid episode-grid-pairs">{list.data.slice().sort((a, b) => b.id.localeCompare(a.id, undefined, { numeric: true })).map(video => <ProductionEpisodeButton key={video.project}
+      {list.data && videos && (videos.length ? <ProductionAccessContext value={access}><div className="episode-grid episode-grid-pairs">{videos.map(video => <ProductionEpisodeButton key={video.project}
         project={baseUrl} revision={0} item={video.card || { kind: 'group', name: video.project, title: video.title }} onSelect={onSelect} />)}</div></ProductionAccessContext>
-        : <p className="muted">暂无视频项目。已有视频的成片和发布资料会显示在这里。</p>)}
+        : <p className="muted">{list.data.length ? '暂无匹配的作品。' : '暂无视频项目。已有视频的成片和发布资料会显示在这里。'}</p>)}
     </section>}
   </>;
 }

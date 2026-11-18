@@ -104,6 +104,16 @@ try {
   await cards.first().waitFor();
   assert.deepEqual(await page.locator('[aria-label="作品发布统计"] > span').allTextContents(), ['共 4 部', ...['制作中','待发布','已发布'].map(status=>`${status} ${listItems.filter(item=>item.status===status).length} 部`)]);
   assert.deepEqual(await cards.locator('strong').allTextContents(),['V1000','V010','V002',fixture.list[0].id]);
+  const filter=page.getByRole('searchbox',{name:'筛选作品编号',exact:true});
+  await filter.fill(' v002 ');
+  assert.deepEqual(await cards.locator('strong').allTextContents(),['V002']);
+  await filter.fill('V00');
+  assert.deepEqual(await cards.locator('strong').allTextContents(),['V002',fixture.list[0].id]);
+  await filter.fill('999');
+  await page.getByText('暂无匹配的作品。',{exact:true}).waitFor();
+  assert.equal(await cards.count(),0);
+  await filter.clear();
+  assert.deepEqual(await cards.locator('strong').allTextContents(),['V1000','V010','V002',fixture.list[0].id]);
   const card=page.locator(`[data-episode="${fixture.detail.project}"]`);
   assert.equal(await card.locator('.episode-button-title').innerText(),fixture.list[0].title);
   await card.locator('.episode-button-status').getByText(fixture.list[0].status,{exact:true}).waitFor();

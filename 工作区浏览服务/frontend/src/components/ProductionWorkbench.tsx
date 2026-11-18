@@ -16,6 +16,7 @@ import { get } from '../api';
 import { useProductionAccess } from './ProductionAccess';
 import { DownloadButton } from './DownloadButton';
 import { LinkButton } from './LinkButton';
+import { SearchField } from './SearchField';
 import { previousEpisodeEnding } from '../previousEpisodeEnding';
 import type { EpisodeReview } from '../episodeRevisionNotes';
 import { workSceneLabel } from '../episodeRevisionNotes';
@@ -50,7 +51,7 @@ function workflowView(episode: FileItem, workflow: ProductionWorkflow) {
   return { ...episode, scenes, sceneRounds, episodeRounds, segments };
 }
 
-export function ProductionWorkbench({ project, items, statistics, selected, onSelect, revision, detailControls, inlineListHeading = false, showHeadingDownloads = true, workStatusLabels = [] }: { project: string; items: FileItem[]; statistics: { total: number; completed: number; notStarted: number; running: number }; selected: string | null; onSelect: (episode: string | null) => void; revision: number; detailControls?: ReactNode; inlineListHeading?: boolean; showHeadingDownloads?: boolean; workStatusLabels?: readonly string[] }) {
+export function ProductionWorkbench({ project, items, statistics, selected, onSelect, revision, detailControls, inlineListHeading = false, showHeadingDownloads = true, workStatusLabels = [], listSearch }: { project: string; items: FileItem[]; statistics: { total: number; completed: number; notStarted: number; running: number }; selected: string | null; onSelect: (episode: string | null) => void; revision: number; detailControls?: ReactNode; inlineListHeading?: boolean; showHeadingDownloads?: boolean; workStatusLabels?: readonly string[]; listSearch?: { label: string; placeholder: string; matches: (item: FileItem, input: string) => boolean } }) {
   const access = useProductionAccess();
   const workMode = access.unitKind === 'work';
   const namespace = access.namespace(project);
@@ -65,6 +66,7 @@ export function ProductionWorkbench({ project, items, statistics, selected, onSe
   const [repeatVideo, setRepeatVideo] = useRefreshState(`project/${namespace}/production/${selected || ''}/repeat-video`, false);
   const [integrateSheets, setIntegrateSheets] = useRefreshState(`project/${namespace}/production/${selected || ''}/integrate-sheets`, false);
   const [page, setPage] = useState(1);
+  const [listInput, setListInput] = useState('');
   const [handoffKey, setHandoffKey] = useState('');
   const [roundEntry, setRoundEntry] = useState(0);
   const [recordNumber, setRecordNumber] = useState<number | null>(null);
@@ -80,6 +82,7 @@ export function ProductionWorkbench({ project, items, statistics, selected, onSe
   const selectedItem = items.find(item => item.name === selected);
   const shared = items.filter(item => item.name === '片头' || item.name === '片尾');
   const episodes = items.filter(item => item.name !== '片头' && item.name !== '片尾');
+  const matchingEpisodes = listSearch && listInput.trim() ? episodes.filter(item => listSearch.matches(item, listInput)) : episodes;
   const workCounts = new Map<string, number>(workStatusLabels.map(label => [label, 0]));
   if (workMode) for (const item of episodes) {
     const label = item.workStatusLabel || '未登记制作状态';
@@ -348,14 +351,17 @@ export function ProductionWorkbench({ project, items, statistics, selected, onSe
       <section aria-label={workMode ? "视频制作" : "剧集制作"}>
         <div className={inlineListHeading ? 'production-list-heading' : undefined}>
           <h2>{workMode ? "作品列表" : "剧集制作"}</h2>
+          {listSearch && <SearchField size="compact" label={listSearch.label} placeholder={listSearch.placeholder}
+            value={listInput} onChange={value => { setListInput(value); setPage(1); }} />}
           <div className="production-statistics" aria-label={workMode ? "作品制作统计" : "剧集制作统计"}><span>共 <strong>{statistics.total}</strong>{workMode ? " 部" : " 集"}</span>
             {workMode ? [...workCounts].map(([label, count]) => <span key={label}>{label} <strong>{count}</strong> 部</span>)
               : <><span>未开始 <strong>{statistics.notStarted}</strong> 集</span><span>进行中 <strong>{statistics.running}</strong> 集</span><span>已完成 <strong>{statistics.completed}</strong> 集</span></>}
           </div>
         </div>
-        <div className="episode-grid episode-grid-pairs">{episodes.slice((page - 1) * 36, page * 36).map(item => <ProductionEpisodeButton key={item.key} project={project} revision={revision} item={item} onSelect={open} />)}</div>
+        <div className="episode-grid episode-grid-pairs">{matchingEpisodes.slice((page - 1) * 36, page * 36).map(item => <ProductionEpisodeButton key={item.key} project={project} revision={revision} item={item} onSelect={open} />)}</div>
         {!episodes.length && <p className="muted">{workMode ? "尚无作品，请先建立作品资料。" : "尚无剧集制作目录。"}</p>}
-        <Pagination page={page} total={episodes.length} change={setPage} />
+        {!!episodes.length && !matchingEpisodes.length && <p className="muted">暂无匹配的作品。</p>}
+        <Pagination page={page} total={matchingEpisodes.length} change={setPage} />
       </section>
     </div>
   </>}</>;
