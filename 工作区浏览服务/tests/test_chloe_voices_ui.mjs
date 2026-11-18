@@ -21,6 +21,9 @@ const cards=[
  {id:'A001',name:'声音甲',media,type:types[3],reference:{duration:1}},
  {id:'A002',name:'声音乙',media:null,type:types[3]},
  {id:'A003',name:'配乐甲',media,type:types[0],reference:{duration:65}},
+ ...Array.from({length:22},(_,index)=>({
+  id:`A${String(index+4).padStart(3,'0')}`,name:`声音样本 ${index+4}`,media,type:types[3],reference:{duration:59.999},
+ })),
 ];
 const detail={id:'A001',name:'声音甲',description:'轻柔、自然的普通话声线',models:[{id:'M001',name:'M001 · 模特甲'}],sections:['关联资料','当前采用','采用变更','执行记录','输入记录','输出记录','审阅记录','返修记录'].map(heading=>({heading,html:'',empty:true})),versions:[
  {purpose:'声音原始参考',resource:'AUD-TEST',version:'V001',media,duration:1,adopted:false,execution:'不适用',sourceHtml:'<p>原件</p>'},
@@ -63,6 +66,14 @@ try {
   assert.equal(await filters.getByRole('checkbox').count(),4);
   assert.equal(await filters.locator('input:checked').count(),0);
   const voiceCards=page.locator('.chloe-voices-list .reference-media-card');
+  assert.equal(await voiceCards.count(),24);
+  const rowTops=await voiceCards.evaluateAll(cards=>cards.map(card=>card.getBoundingClientRect().top));
+  assert.equal(new Set(rowTops).size,12);
+  assert.deepEqual(await voiceCards.nth(0).locator('.reference-media-metadata > span').allTextContents(),['人物声音参考','0分01.00秒']);
+  assert.equal(await voiceCards.nth(3).getByText('1分00.00秒',{exact:true}).count(),1);
+  const filterColors=await filters.locator('.status-badge').evaluateAll(badges=>badges.map(badge=>getComputedStyle(badge).backgroundColor));
+  assert.equal(new Set(filterColors).size,4);
+  assert.equal(await voiceCards.nth(2).locator('.status-badge').evaluate(badge=>getComputedStyle(badge).backgroundColor),filterColors[0]);
   const [first,second,third]=await Promise.all([0,1,2].map(index=>voiceCards.nth(index).boundingBox()));
   assert.ok(first.y===second.y && second.x>first.x && third.y>first.y && third.x===first.x,'声音列表每行两张卡片');
   if(width===1280){
@@ -71,12 +82,17 @@ try {
    assert.ok(lower.y>upper.y && lower.x===upper.x,'窄屏使用单列');
    await page.setViewportSize({width,height});
   }
+  await page.getByRole('button',{name:'下一页',exact:true}).click();
+  await page.getByRole('button',{name:'A025 · 声音样本 25',exact:true}).waitFor();
+  assert.equal(await voiceCards.count(),1);
   await music.check();
-  await page.getByText('背景音乐 · 65秒（1分5秒）',{exact:true}).waitFor();
+  await voiceCards.getByText('1分05.00秒',{exact:true}).waitFor();
+  assert.equal(await voiceCards.count(),1);
+  assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('assetPage'),null);
   await page.getByRole('button',{name:'播放A003 · 配乐甲',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('audio')?.currentTime>0);
   await effect.check();
-  await page.getByText('背景音乐 · 65秒（1分5秒）',{exact:true}).waitFor();
+  await voiceCards.getByText('1分05.00秒',{exact:true}).waitFor();
   await music.uncheck();
   await page.getByText('暂无声音资料。',{exact:true}).waitFor();
   await clear.click();

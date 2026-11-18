@@ -3,9 +3,11 @@ import { PointerTooltip } from './PointerTooltip';
 import './AudioReferenceCard.css';
 
 export function formatAudioDuration(duration: number | null) {
-  const seconds=duration===null ? null : Math.round(duration*100)/100;
-  return seconds===null ? '未取得' : seconds>60
-    ? `${seconds}秒（${Math.floor(seconds/60)}分${Math.round(seconds%60*100)/100}秒）` : `${seconds}秒`;
+  if (duration === null) return '未取得';
+  const centiseconds = Math.round(duration * 100);
+  const minutes = Math.floor(centiseconds / 6000);
+  const seconds = ((centiseconds % 6000) / 100).toFixed(2).padStart(5, '0');
+  return `${minutes}分${seconds}秒`;
 }
 
 export function AudioReferenceCard({name,duration,playing,progress,onPlay}: {

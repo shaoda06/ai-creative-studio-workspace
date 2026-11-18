@@ -488,6 +488,9 @@ try {
     await videoChoice.click();
     await confirmAsset.click();
     await assetDialog.waitFor({state:'detached'});
+    const referenceMetadata=showcase.locator('.reference-media-metadata');
+    assert.deepEqual(await referenceMetadata.locator(':scope > span').allTextContents(),['背景音乐','0分02.00秒']);
+    await contained(referenceMetadata, `${width}px / 参考媒体卡元信息`);
     const soundCards=showcase.locator('.audio-reference-card');
     assert.equal(await soundCards.count(),2);
     for(const soundCard of await soundCards.all()) {
@@ -497,6 +500,7 @@ try {
       assert.ok(duration.x>title.x+title.width);
       assert.ok((await soundCard.boundingBox()).height<70);
     }
+    assert.equal(await soundCards.first().locator('.audio-reference-card-duration').innerText(),'时长：0分04.00秒');
     assert.equal(await soundCards.last().locator('.audio-reference-card-duration').innerText(),'时长：未取得');
     await soundCards.first().getByRole('button').click();
     await soundCards.first().getByRole('button',{name:'暂停AUD-SAMPLE@V001',exact:true}).waitFor();

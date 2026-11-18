@@ -20,11 +20,22 @@ export interface VoiceCard { id: string; name: string; description: string; mode
 export interface VoiceVersion { purpose: string; resource: string; version: string; adopted: boolean; media: FileItem; duration: number | null; sourceHtml: string; execution: string }
 export interface VoiceDetail { id: string; name: string; description: string; type: string; voiceReference: boolean; source: string; tags: string; models: {id: string; name: string}[]; versions: VoiceVersion[]; sections: AssetSection[] }
 
+const voiceTypeTones = new Map([
+  ['背景音乐', 'blue'],
+  ['环境声', 'green'],
+  ['音效', 'purple'],
+  ['人物声音参考', 'orange'],
+]);
+
+function VoiceTypeBadge({ type }: { type: string }) {
+  return <span className={`status-badge status-${voiceTypeTones.get(type) ?? 'gray'}`}>{type}</span>;
+}
+
 export function ChloeVoices({ workspaceQuery }: { workspaceQuery: UseQueryResult<WorkspaceSpace[]> }) {
   const {spaceId} = useParams();
   const { page } = useChloeScope();
   const navigate = useNavigate();
-  const { query, list, changePage, activeTypes, setActiveTypes, search, setSearch } = useAssetList<VoiceCard>('shared-voices', {}, true);
+  const { query, list, changePage, activeTypes, setActiveTypes, search, setSearch } = useAssetList<VoiceCard>('shared-voices', { page_size: 24 }, true);
   const data = query.isPlaceholderData ? undefined : query.data;
   const types = [...new Set([...(query.data?.types ?? []), ...activeTypes])];
   const audio = useAudioPreview(true, `${spaceId}/${list}`, 0);
@@ -33,13 +44,15 @@ export function ChloeVoices({ workspaceQuery }: { workspaceQuery: UseQueryResult
       <SearchField label="搜索声音" placeholder="按名称或标签搜索" value={search} onChange={setSearch} size="compact" />
     </div>
     <PageCheckStatus queries={[workspaceQuery,query]} />
-    <CheckboxFilters options={types} selected={activeTypes} onChange={setActiveTypes} />
+    <CheckboxFilters options={types} selected={activeTypes} onChange={setActiveTypes}
+      renderOption={type => <VoiceTypeBadge type={type} />} />
     <Result loading={query.isPending || query.isPlaceholderData} error={query.error} retry={query.refetch} retrying={query.isFetching} />
     {audio.player}
     {data && (data.items.length ? <div className="reference-media-list chloe-voices-list">{data.items.map(item=>{
       const name = `${item.id} · ${item.name}`;
       const duration = item.reference ? formatAudioDuration(item.reference.duration) : '暂无试听音频';
-      return <ReferenceMediaCard key={item.id} audio item={{kind:'reference',name,media:item.media ? {...item.media,name} : undefined,approvalHtml:`<span>${item.type} · ${duration}</span>`}}
+      return <ReferenceMediaCard key={item.id} audio item={{kind:'reference',name,media:item.media ? {...item.media,name} : undefined}}
+        metadata={<><VoiceTypeBadge type={item.type} /><span>{duration}</span></>}
         playing={audio.playingId===item.id} progress={audio.currentId===item.id ? audio.progress : 0}
         onPlay={()=>audio.toggle(item.id,item.media!.url!)} onSelect={()=>navigate(`${page}?${list}&voice=${encodeURIComponent(item.id)}`)} />;
     })}</div> : <p className="muted">暂无声音资料。</p>)}
@@ -66,7 +79,7 @@ export function ChloeVoiceContent({data,spaceId,onOpen,active=true}: {data: Voic
       <section className="panel" aria-label="声音信息"><h2>声音信息</h2>
         <dl className="chloe-overview-fields">
           <div><dt>声音名称</dt><dd>{data.name}</dd></div>
-          {data.type && <div><dt>声音分类</dt><dd>{data.type}</dd></div>}
+          {data.type && <div><dt>声音分类</dt><dd><VoiceTypeBadge type={data.type} /></dd></div>}
           {data.source && <div><dt>来源</dt><dd>{data.source}</dd></div>}
           {data.tags && data.tags !== '无' && <div><dt>标签</dt><dd>{data.tags}</dd></div>}
           <div><dt>声音说明</dt><dd>{data.description}</dd></div>
