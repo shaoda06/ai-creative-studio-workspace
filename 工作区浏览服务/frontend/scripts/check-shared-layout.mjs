@@ -582,6 +582,13 @@ try {
     assert.equal(await dimensionsCard.locator('img').getAttribute('src'), '/component-samples/image.svg?thumbnail=sample');
     assert.equal(await dimensionsCard.locator('.file-entry-main').count(),0);
     await contained(dimensionsCard,`${width}px / 仅尺寸图片卡`);
+    const aspectCard=showcase.getByRole('article').filter({has:page.getByRole('heading',{name:'显示尺寸和比例的采用图',exact:true})});
+    const aspectCaption=aspectCard.locator('.asset-media-dimensions');
+    assert.match(await aspectCaption.innerText(), /^尺寸和比例：\s*1440 × 1080 · 4:3$/);
+    const typography=await aspectCard.locator('h3, .asset-media-dimensions, .asset-media-dimensions .field-label').evaluateAll(nodes=>
+      nodes.map(node=>{const style=getComputedStyle(node);return [style.fontFamily,style.fontSize,style.fontWeight,style.color];}));
+    assert.deepEqual(typography,[typography[0],typography[0],typography[0]]);
+    await contained(aspectCard,`${width}px / 尺寸和比例图片卡`);
     const stableMediaHeights=[];
     for (const name of ['固定预览图片','固定预览视频','固定预览空态']) {
       const card=showcase.getByRole('article',{name,exact:true});

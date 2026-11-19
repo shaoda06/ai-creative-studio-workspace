@@ -8,10 +8,19 @@ import { FileActions } from './FileActions';
 import { FullscreenImage } from './FullscreenImage';
 import { FullscreenVideo, ReleaseFilmPlayer } from './ReleaseFilms';
 
-export function AssetMediaCard({ title, item, revision, formal = false, compact = false, entry = false, hideTitle = false, previewLayout, fullscreenPreview = false, showPreviewCaption = true, showFileActions = true, showVersion = true, aspectRatio, to, badge, titleActions, onDetails, selection, children }: { title: string; item: RecordData; revision: number; formal?: boolean; compact?: boolean; entry?: boolean; hideTitle?: boolean; previewLayout?: 'fixed' | 'fill'; fullscreenPreview?: boolean; showPreviewCaption?: boolean; showFileActions?: boolean; showVersion?: boolean; aspectRatio?: number | 'natural'; to?: string; badge?: { label: string; tone: 'blue' | 'green' }; titleActions?: ReactNode; onDetails?: () => void; selection?: { selected: boolean; onSelect: () => void; disabled?: boolean }; children?: ReactNode }) {
+const commonAspects = [[1, 1], [5, 4], [4, 3], [3, 2], [16, 10], [16, 9], [2, 1], [21, 9]];
+
+export function commonMediaAspect(width: number, height: number) {
+  const ratio = Math.max(width, height) / Math.min(width, height);
+  const distance = ([w, h]: number[]) => Math.abs(Math.log(ratio / (w / h)));
+  const [w, h] = commonAspects.reduce((closest, aspect) => distance(aspect) < distance(closest) ? aspect : closest);
+  return width >= height ? `${w}:${h}` : `${h}:${w}`;
+}
+
+export function AssetMediaCard({ title, item, revision, formal = false, compact = false, entry = false, hideTitle = false, previewLayout, fullscreenPreview = false, showPreviewCaption = true, showFileActions = true, showVersion = true, showAspectRatio = false, aspectRatio, to, badge, titleActions, onDetails, selection, children }: { title: string; item: RecordData; revision: number; formal?: boolean; compact?: boolean; entry?: boolean; hideTitle?: boolean; previewLayout?: 'fixed' | 'fill'; fullscreenPreview?: boolean; showPreviewCaption?: boolean; showFileActions?: boolean; showVersion?: boolean; showAspectRatio?: boolean; aspectRatio?: number | 'natural'; to?: string; badge?: { label: string; tone: 'blue' | 'green' }; titleActions?: ReactNode; onDetails?: () => void; selection?: { selected: boolean; onSelect: () => void; disabled?: boolean }; children?: ReactNode }) {
   const preview = useContext(PreviewContext);
   const badgeId = useId();
-  const [dimensions, setDimensions] = useState('');
+  const [dimensions, setDimensions] = useState<[number, number]>();
   const [fullscreen, setFullscreen] = useState(false);
   const recordLink = item.recordUrl ? <a href={item.recordUrl} onClick={event => {
         event.preventDefault();
@@ -29,7 +38,10 @@ export function AssetMediaCard({ title, item, revision, formal = false, compact 
   const opensFullscreen = fullscreenPreview || !!selection;
   const thumbnail = media?.thumbnailUrl;
   const originalDimensions = media?.originalDimensions;
-  const shownDimensions = originalDimensions?.join(' × ') ?? (thumbnail ? '未取得' : dimensions || '读取中');
+  const size = originalDimensions ?? dimensions;
+  const shownDimensions = size ? size.join(' × ') : thumbnail ? '未取得' : '读取中';
+  const dimensionCaption = <><span className="field-label">{showAspectRatio ? '尺寸和比例：' : '尺寸：'}</span>{shownDimensions}
+    {showAspectRatio && size && ` · ${commonMediaAspect(...size)}`}</>;
   const className = `asset-media-card${compact ? ' asset-media-card-compact' : ''}${entry ? ' asset-media-card-entry' : ''}${linkedActions ? ' asset-media-card-linked-actions' : ''}${selection ? ' asset-media-card-selectable' : ''}${previewLayout === 'fill' ? ' asset-media-card-fill' : ''}`;
   const selectionButton = selection && <button type="button" className="asset-media-card-select"
     aria-label={`选择${title}`} aria-pressed={selection.selected} disabled={selection.disabled || !media?.url} onClick={selection.onSelect}>
@@ -47,15 +59,15 @@ export function AssetMediaCard({ title, item, revision, formal = false, compact 
       </div> : item.media ? <Cover style={naturalRatio ? { height: 'auto' } : fixedRatioStyle} className="cover" aria-label={opensFullscreen ? isVideo ? `全屏播放${title}` : `查看${title}大图` : undefined}
         onClick={linked ? undefined : opensFullscreen ? () => setFullscreen(true) : () => preview(item.media)}><img style={imageStyle} className="reference" loading="lazy" src={thumbnail || item.media.url + `?v=${revision}`} alt={item.media.name} onLoad={compact || entry || thumbnail || originalDimensions ? undefined : event => {
         const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
-        setDimensions(`${width} × ${height}`);
+        setDimensions([width, height]);
       }} /></Cover> : <div style={fixedRatioStyle} className="cover asset-media-placeholder">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8" cy="8" r="1.5" /><path d="m3 17 6-6 4 4 3-3 5 5" /></svg>
         <span>{item.emptyLabel || '已登记，图片文件缺失。'}</span>
       </div>}
       {!entry && <>
-      {previewLayout ? showPreviewCaption && <p className="asset-media-field asset-media-preview-caption" title={isVideo ? media.name : undefined} aria-hidden={!media}>
-        {isVideo ? media.name : media && <><span className="field-label">尺寸：</span>{shownDimensions}</>}
-      </p> : !compact && item.media && <p className="asset-media-field"><span className="field-label">尺寸：</span>{shownDimensions}</p>}
+      {previewLayout ? showPreviewCaption && <p className={`asset-media-field asset-media-preview-caption${isVideo ? '' : ' asset-media-dimensions'}`} title={isVideo ? media.name : undefined} aria-hidden={!media}>
+        {isVideo ? media.name : media && dimensionCaption}
+      </p> : !compact && media && <p className="asset-media-field asset-media-dimensions">{dimensionCaption}</p>}
       {showFileActions && !compact && item.media && !onDetails && <div className="asset-media-field file-entry-main"><span className="field-label">文件：</span><FileActions url={item.media.url} /></div>}
       {showVersion && version ? <p className="asset-media-field"><span className="field-label">{compact ? '资源版本' : formal ? '采用版本' : '版本'}：</span>{version}</p> : null}
       {!compact && <>

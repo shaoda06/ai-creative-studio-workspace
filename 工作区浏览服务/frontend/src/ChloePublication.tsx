@@ -15,7 +15,7 @@ import { ProductionAccessContext } from './components/ProductionAccess';
 import { useChloeProductionAccess } from './chloeProductionAccess';
 import { TabSelect } from './components/TabSelect';
 import { UnderlineTabs } from './components/UnderlineTabs';
-import { AssetMediaCard } from './components/AssetMediaCard';
+import { AssetMediaCard, commonMediaAspect } from './components/AssetMediaCard';
 import { CopyButton } from './components/CopyButton';
 import { DownloadButton } from './components/DownloadButton';
 import { FilePicker } from './components/FilePicker';
@@ -58,17 +58,8 @@ const fileTimeFormat = new Intl.DateTimeFormat('zh-CN', {
 });
 const publicationTimeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long', timeStyle: 'short', hourCycle: 'h23' });
 const durationFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
-const commonAspects = [[1, 1], [5, 4], [4, 3], [3, 2], [16, 10], [16, 9], [2, 1], [21, 9]];
-
-function commonAspect(width: number, height: number) {
-  const ratio = Math.max(width, height) / Math.min(width, height);
-  const distance = ([w, h]: number[]) => Math.abs(Math.log(ratio / (w / h)));
-  const [w, h] = commonAspects.reduce((closest, aspect) => distance(aspect) < distance(closest) ? aspect : closest);
-  return width >= height ? `${w}:${h}` : `${h}:${w}`;
-}
-
 function MediaDimensions({ width, height }: { width: number; height: number }) {
-  return <>{width} × {height} <span className="muted">· {commonAspect(width, height)}</span></>;
+  return <>{width} × {height} <span className="muted">· {commonMediaAspect(width, height)}</span></>;
 }
 
 export function ChloePublication({ title, baseUrl, selected, onSelect }: {
@@ -139,13 +130,13 @@ function PublicationDetail({ baseUrl, project }: { baseUrl: string; project: str
 }
 
 function AdoptedCovers({ platforms }: { platforms: PlatformCovers[] }) {
-  return <section aria-label="已采用封面" className="chloe-publication-adopted-covers">
-    <h2>已采用封面</h2>
+  return <section aria-label="封面" className="chloe-publication-adopted-covers">
+    <h2>封面</h2>
     {platforms.length ? platforms.map(({ platform, covers }) => <section key={platform} aria-label={`${platform}已采用封面`}>
       <h3>{platform}</h3>
       <div className="chloe-publication-cover-pair">
         {covers.map(({ label, media }) => <AssetMediaCard key={media.key + label} title={label}
-          item={{ media }} revision={0} aspectRatio="natural" fullscreenPreview showVersion={false} showFileActions={false}
+          item={{ media }} revision={0} previewLayout="fixed" showAspectRatio fullscreenPreview showVersion={false} showFileActions={false}
           titleActions={<DownloadButton url={media.url!} filename={media.name} label={`下载${label}`} title={media.name} />} />)}
       </div>
     </section>) : <p className="muted">暂无已采用封面。</p>}
@@ -269,9 +260,9 @@ function FinalDirectory({ files, uploadUrl, project, refresh }: {
     } finally { setDeleting(false); }
   }
   return <>
-    <section aria-label="成片文件">
+    <section aria-label="成片">
       <div className="chloe-publication-toolbar chloe-publication-directory-heading">
-        <h2>成片文件</h2><button type="button" onClick={() => setUpload(true)}>上传</button>
+        <h2>成片</h2><button type="button" onClick={() => setUpload(true)}>上传</button>
       </div>
       <div className="prose"><div className="table-scroll"><table className="chloe-publication-files" aria-label="成片文件">
         <colgroup><col style={{ width: 170 }} /><col /><col style={{ width: 88 }} /><col style={{ width: 168 }} /><col style={{ width: 88 }} /><col style={{ width: 324 }} /></colgroup>

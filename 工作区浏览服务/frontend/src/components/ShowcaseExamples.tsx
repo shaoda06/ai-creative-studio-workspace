@@ -207,8 +207,9 @@ export function ShowcaseExamples({ category }: { category: string }) {
         <AssetMediaCard title="外层已命名的采用图" item={imageRecord} revision={1} formal hideTitle />
         <AssetMediaCard title="外层已命名的空图片" item={{emptyLabel:'尚未采用图片'}} revision={1} formal hideTitle />
       </ComponentExample>
-      <ComponentExample title="只显示尺寸的图片卡片" rule="showFileActions与showVersion可分别关闭文件操作与版本字段。卡面加载缩略图时，尺寸读取原图数据，点开预览读取原图。" usage="Chloe 模特、造型与图片资产详情的采用图">
+      <ComponentExample title="只显示尺寸的图片卡片" rule="showFileActions 与 showVersion 可分别关闭文件操作和版本字段。尺寸优先读取原图数据，尺寸行与卡片标题使用同一字体样式。开启 showAspectRatio 后同时展示常用比例。" usage="Chloe 模特、造型、图片资产详情及成片封面">
         <AssetMediaCard title="仅保留尺寸的采用图" item={{media:{...thumbnailRecord.media,originalDimensions:[1280,720]},version:'V003'}} revision={1} formal hideTitle showFileActions={false} showVersion={false} />
+        <AssetMediaCard title="显示尺寸和比例的采用图" item={{media:{...thumbnailRecord.media,originalDimensions:[1440,1080]}}} revision={1} formal previewLayout="fixed" showAspectRatio showFileActions={false} showVersion={false} />
         <AssetMediaCard title="仅保留尺寸的空图片" item={{emptyLabel:'尚未采用图片'}} revision={1} formal hideTitle showFileActions={false} showVersion={false} />
       </ComponentExample>
       <ComponentExample fullWidth title="固定高度的媒体预览" rule="横竖图片、内嵌视频及空态沿用相同预览高度，底部保留一行尺寸或文件名。" usage="公共组件展示页示例">

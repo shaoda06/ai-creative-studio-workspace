@@ -129,7 +129,7 @@ try {
   const directoryTab=tabs.getByRole('button',{name:'成片与封面',exact:true});
   const releaseTab=tabs.getByRole('button',{name:'发布资料',exact:true});
   const historyTab=tabs.getByRole('button',{name:'发布记录',exact:true});
-  const files=detail.getByRole('region',{name:'成片文件',exact:true});
+  const files=detail.getByRole('region',{name:'成片',exact:true});
   const adopted=detail.getByRole('region',{name:'抖音已采用封面',exact:true});
   const history=detail.getByRole('region',{name:'发布记录',exact:true});
   const platforms=detail.getByRole('navigation',{name:'发布平台',exact:true});
@@ -149,8 +149,15 @@ try {
   assert.deepEqual(await tabs.getByRole('button').allTextContents(),['成片与封面','发布资料','发布记录']);
   const horizontal=adopted.getByRole('button',{name:'查看横版封面大图',exact:true});
   const vertical=adopted.getByRole('button',{name:'查看竖版封面大图',exact:true});
+  await detail.getByRole('heading',{name:'封面',exact:true}).waitFor();
   const [filmBox,left,right]=await Promise.all([files.boundingBox(),horizontal.boundingBox(),vertical.boundingBox()]);
-  assert(left.y>=filmBox.y+filmBox.height && right.x>left.x && right.y===left.y);
+  assert(left.y>=filmBox.y+filmBox.height && right.x>left.x && right.y===left.y && left.height===right.height);
+  const heights=await adopted.getByRole('article').evaluateAll(cards=>cards.map(card=>card.getBoundingClientRect().height));
+  assert.equal(heights[0],heights[1]);
+  for(const [cover,label] of [[horizontal,'200 × 150 · 4:3'],[vertical,'120 × 160 · 3:4']]){
+   assert.equal(await cover.locator('img').evaluate(el=>getComputedStyle(el).objectFit),'contain');
+   assert.equal((await cover.locator('..').locator('.asset-media-dimensions').innerText()).replace(/\s+/g,' '),`尺寸和比例：${label}`);
+  }
   await releaseTab.focus();await page.keyboard.press('Enter');
   await platforms.waitFor();
   assert.equal(await releaseTab.getAttribute('aria-current'),'page');
