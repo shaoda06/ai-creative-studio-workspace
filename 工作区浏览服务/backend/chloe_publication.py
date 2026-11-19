@@ -8,6 +8,7 @@ from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from backend.chloe_production import workspace, video_card
+from backend.chloe_thumbnails import IMAGE_EXTENSIONS, production_thumbnail, thumbnail_url
 import project_resources as resources
 from backend import chloe_overview  # Load the shared Chloe document reader.
 
@@ -39,7 +40,13 @@ def detail(name: str, request: Request):
     space = workspace(request)
     try:
         with final_change_lock:
-            return publication.detail(space.root, name, space.api)
+            result = publication.detail(space.root, name, space.api)
+        for platform in result['adoptedCovers']:
+            for cover in platform['covers']:
+                item = cover['media']
+                if Path(item['name']).suffix.lower() in IMAGE_EXTENSIONS:
+                    item['thumbnailUrl'] = thumbnail_url(item['url'])
+        return result
     except FileNotFoundError as error:
         raise HTTPException(404, str(error)) from error
     except (ValueError, OSError) as error:
@@ -62,11 +69,13 @@ def upload_final(name: str, request: Request, file: Annotated[UploadFile, File()
 
 
 @router.get('/{name}/files/{key:path}')
-def media(name: str, key: str, request: Request, download: bool = False):
+def media(name: str, key: str, request: Request, download: bool = False, thumbnail: int | None = None):
     space = workspace(request)
     try:
         with final_change_lock:
             target = publication.media_file(space.root, name, key)
+        if thumbnail is not None and not download:
+            return production_thumbnail(space.runtime, target, thumbnail, request)
         return FileResponse(target, filename=target.name,
                             content_disposition_type='attachment' if download else 'inline',
                             headers={'X-Content-Type-Options': 'nosniff'})

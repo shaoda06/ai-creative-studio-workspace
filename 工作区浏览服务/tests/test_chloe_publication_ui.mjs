@@ -35,6 +35,8 @@ try:
  x.append(path,'发布资料',x.row)
  readme=x.project/'README.md'
  readme.write_text(readme.read_text().replace('| 视频状态 | 制作中 |','| 视频状态 | 已发布 |'))
+ for orientation,reference in [('横版',x.row[4]),('竖版',x.row[5])]:
+  x.append(readme,'当前采用',[f'封面/抖音/{orientation}',reference,'审阅通过','2026-11-19T12:00:00+08:00'])
  x.append(readme,'发布记录',['P002',x.row[3],x.row[4],x.row[5],'[Q002](<发布资料.md>)',x.row[8],x.row[10],x.row[11],
                             '未取得','2026-11-18T21:00:00+08:00','立即发布','已发布','sample-002','https://example.com/post/002','示例安排','https://example.com/post/002'])
  detail=publication.detail(x.root,x.project.name,x.api)
@@ -97,7 +99,7 @@ try {
    if(path.endsWith('.png'))return route.fulfill({contentType:'image/png',body:images.get(path)});
    unexpected.push(path);return route.fulfill({status:404,body:'unexpected isolated request'});
   });
-  await page.goto(server.resolvedUrls.local[0]+'#/spaces/chloe?section=publication');
+  await page.goto(server.resolvedUrls.local[0]+'#/spaces/chloe?section=publication',{timeout:30000});
   await page.getByRole('button',{name:'重新读取',exact:true}).waitFor();
   failList=false;await page.getByRole('button',{name:'重新读取',exact:true}).click();
   const cards=page.locator('.episode-grid > .episode-button');
@@ -124,10 +126,11 @@ try {
   assert(new URL(page.url()).hash.includes('section=publication&video='), '作品按钮仍进入发布详情');
   const detail=page.getByRole('region',{name:'作品成片与发布'});
   const tabs=detail.getByRole('navigation',{name:'成片与发布子页'});
-  const directoryTab=tabs.getByRole('button',{name:'成片目录',exact:true});
+  const directoryTab=tabs.getByRole('button',{name:'成片与封面',exact:true});
   const releaseTab=tabs.getByRole('button',{name:'发布资料',exact:true});
   const historyTab=tabs.getByRole('button',{name:'发布记录',exact:true});
-  const files=detail.getByRole('region',{name:'成片目录',exact:true});
+  const files=detail.getByRole('region',{name:'成片文件',exact:true});
+  const adopted=detail.getByRole('region',{name:'抖音已采用封面',exact:true});
   const history=detail.getByRole('region',{name:'发布记录',exact:true});
   const platforms=detail.getByRole('navigation',{name:'发布平台',exact:true});
   const douyin=platforms.getByRole('button',{name:'抖音',exact:true});
@@ -143,11 +146,16 @@ try {
   assert.equal(await detail.getByRole('region',{name:'本次成片'}).count(),0);
   assert.equal(await platforms.count(),0);
   const directoryUrl=page.url();
-  assert.deepEqual(await tabs.getByRole('button').allTextContents(),['成片目录','发布资料','发布记录']);
+  assert.deepEqual(await tabs.getByRole('button').allTextContents(),['成片与封面','发布资料','发布记录']);
+  const horizontal=adopted.getByRole('button',{name:'查看横版封面大图',exact:true});
+  const vertical=adopted.getByRole('button',{name:'查看竖版封面大图',exact:true});
+  const [filmBox,left,right]=await Promise.all([files.boundingBox(),horizontal.boundingBox(),vertical.boundingBox()]);
+  assert(left.y>=filmBox.y+filmBox.height && right.x>left.x && right.y===left.y);
   await releaseTab.focus();await page.keyboard.press('Enter');
   await platforms.waitFor();
   assert.equal(await releaseTab.getAttribute('aria-current'),'page');
   assert.equal(await files.count(),0);
+  assert.equal(await adopted.count(),0);
   assert.equal(await history.count(),0);
   assert.match(new URL(page.url()).hash,/&publicationTab=release$/);
   const releaseUrl=page.url();
@@ -520,6 +528,15 @@ try {
   await history.getByText('暂无发布安排或结果。',{exact:true}).waitFor();
   await directoryTab.click();
   assert.equal(await page.getByRole('cell',{name:'暂无成片',exact:true}).getAttribute('colspan'),'6');
+  for(const {label,media} of fixture.detail.adoptedCovers[0].covers){
+   await adopted.getByRole('button',{name:`查看${label}大图`,exact:true}).click();
+   const original=page.getByRole('dialog',{name:label,exact:true});
+   assert.equal(await original.getByRole('img').getAttribute('src'),media.url);
+   await page.keyboard.press('Escape');
+   const download=page.waitForEvent('download');
+   await adopted.getByRole('button',{name:`下载${label}`,exact:true}).click();
+   assert.equal((await download).suggestedFilename(),media.name);
+  }
   await releaseTab.click();
   failDetail=true;await page.reload();await page.getByRole('button',{name:'重新读取',exact:true}).waitFor();
   failDetail=false;noMaterial=false;await page.getByRole('button',{name:'重新读取',exact:true}).click();

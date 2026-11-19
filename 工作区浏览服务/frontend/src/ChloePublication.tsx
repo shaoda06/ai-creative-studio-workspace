@@ -27,16 +27,17 @@ import './components/EpisodeProduction.css';
 
 type Video = { project: string; id: string; title: string; status: string; finalCount: number; card?: FileItem };
 type Material = { id: string; fields: Record<string, string>; film: FileItem | null; covers: { label: string; media: FileItem | null }[] };
+type PlatformCovers = { platform: string; covers: { label: string; media: FileItem }[] };
 type FinalFile = FileItem & {
   fileTime: string;
   fileTimeSource: 'created' | 'modified';
   videoMetadata: { width: number; height: number; duration: number | null } | null;
 };
-type Publication = { project: string; id: string; title: string; finals: FinalFile[]; materials: Material[];
+type Publication = { project: string; id: string; title: string; finals: FinalFile[]; adoptedCovers: PlatformCovers[]; materials: Material[];
   history: { fields: Record<string, string>; materialId: string | null; url: string | null }[] };
 type PublicationTab = 'files' | 'release' | 'history';
 const publicationTabs: { value: PublicationTab; label: string }[] = [
-  { value: 'files', label: '成片目录' },
+  { value: 'files', label: '成片与封面' },
   { value: 'release', label: '发布资料' },
   { value: 'history', label: '发布记录' },
 ];
@@ -124,13 +125,30 @@ function PublicationDetail({ baseUrl, project }: { baseUrl: string; project: str
     <PageCheckStatus queries={[query]} />
     <Result loading={query.isPending} error={query.error} retry={query.refetch} retrying={query.isFetching} />
     {query.data && <>
-      {tab === 'files' && <FinalDirectory files={query.data.finals} uploadUrl={`${url}/files`} project={project} refresh={refreshFinals} />}
+      {tab === 'files' && <>
+        <FinalDirectory files={query.data.finals} uploadUrl={`${url}/files`} project={project} refresh={refreshFinals} />
+        <AdoptedCovers platforms={query.data.adoptedCovers} />
+      </>}
       {tab === 'release' && <PublicationMaterials materials={query.data.materials} materialId={materialId} onMaterialChange={setMaterialId} />}
       {tab === 'history' && <PublicationHistory records={query.data.history} materials={query.data.materials} onViewMaterial={id => {
         setMaterialId(id);
         selectTab('release');
       }} />}
     </>}
+  </section>;
+}
+
+function AdoptedCovers({ platforms }: { platforms: PlatformCovers[] }) {
+  return <section aria-label="已采用封面" className="chloe-publication-adopted-covers">
+    <h2>已采用封面</h2>
+    {platforms.length ? platforms.map(({ platform, covers }) => <section key={platform} aria-label={`${platform}已采用封面`}>
+      <h3>{platform}</h3>
+      <div className="chloe-publication-cover-pair">
+        {covers.map(({ label, media }) => <AssetMediaCard key={media.key + label} title={label}
+          item={{ media }} revision={0} aspectRatio="natural" fullscreenPreview showVersion={false} showFileActions={false}
+          titleActions={<DownloadButton url={media.url!} filename={media.name} label={`下载${label}`} title={media.name} />} />)}
+      </div>
+    </section>) : <p className="muted">暂无已采用封面。</p>}
   </section>;
 }
 
@@ -251,9 +269,9 @@ function FinalDirectory({ files, uploadUrl, project, refresh }: {
     } finally { setDeleting(false); }
   }
   return <>
-    <section aria-label="成片目录">
+    <section aria-label="成片文件">
       <div className="chloe-publication-toolbar chloe-publication-directory-heading">
-        <h2>成片目录</h2><button type="button" onClick={() => setUpload(true)}>上传</button>
+        <h2>成片文件</h2><button type="button" onClick={() => setUpload(true)}>上传</button>
       </div>
       <div className="prose"><div className="table-scroll"><table className="chloe-publication-files" aria-label="成片文件">
         <colgroup><col style={{ width: 170 }} /><col /><col style={{ width: 88 }} /><col style={{ width: 168 }} /><col style={{ width: 88 }} /><col style={{ width: 324 }} /></colgroup>

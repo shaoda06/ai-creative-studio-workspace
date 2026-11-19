@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
@@ -27,7 +28,8 @@ from media_files import store_media
 class ChloePublicationTests(HttpTestCase):
     def setUp(self):
         super().setUp()
-        temp = tempfile.TemporaryDirectory()
+        # Chloe templates use relative skill links, which require the same drive on Windows.
+        temp = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1])
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name)
         self.root = initialize_project(initialize_workspace(self.base/'Chloe Workspace'), '隔离样例')
@@ -35,7 +37,8 @@ class ChloePublicationTests(HttpTestCase):
         self.api = '/api/workspaces/chloe'
         from backend.services.project_files import ProjectFiles
         self.space = SimpleNamespace(root=self.root, api=self.api, view='chloe-commerce',
-                                     projects=ProjectFiles(self.root/'projects'), production_adapter='chloe-production')
+                                     projects=ProjectFiles(self.root/'projects'), production_adapter='chloe-production',
+                                     runtime=self.base/'runtime')
         app = FastAPI()
         @app.middleware('http')
         async def workspace(request, call_next):
@@ -136,6 +139,50 @@ class ChloePublicationTests(HttpTestCase):
         self.assertEqual(before,{p.relative_to(self.root).as_posix():p.read_bytes() for p in self.root.rglob('*') if p.is_file()})
         self.assertEqual(check_workspace(self.root, path)['errors'],[])
         self.assertEqual(self.client.post(self.url).status_code,405)
+
+    def test_adopted_covers_are_accessible_without_publication_materials(self):
+        self.assertEqual(self.client.get(self.url).json()['adoptedCovers'], [])
+        _, original, preparation = self.prepare()
+        image = self.base/'新横版.png'
+        Image.new('RGB', (1440, 1080), 'navy').save(image)
+        cover = import_media(self.root, image, 'adopted-landscape', project=self.project.name)
+        href = Path(cover['absolute_file']).relative_to(self.project).as_posix()
+        adopted_label = f'[本视频:{cover["resource_id"]}@{cover["version"]}](<{href}>)'
+        for orientation, reference in [('竖版', self.row[5]), ('横版', adopted_label)]:
+            self.append(self.project/'README.md', '当前采用',
+                        [f'封面/抖音/{orientation}', reference, '审阅通过', '2026-11-19T12:00:00+08:00'])
+
+        data = self.client.get(self.url).json()
+        self.assertEqual(len(data['adoptedCovers']), 1)
+        platform = data['adoptedCovers'][0]
+        self.assertEqual(platform['platform'], '抖音')
+        self.assertEqual([item['label'] for item in platform['covers']], ['横版封面', '竖版封面'])
+        horizontal, vertical = [item['media'] for item in platform['covers']]
+        prepared = data['materials'][0]['covers'][0]['media']
+        self.assertNotEqual(horizontal['key'], prepared['key'])
+        self.assertEqual(self.client.get(prepared['url']).content, Path(original['absolute_file']).read_bytes())
+
+        preparation.unlink()
+        data = self.client.get(self.url).json()
+        self.assertEqual(data['materials'], [])
+        self.assertEqual(len(data['finals']), 1)
+        self.assertEqual(data['adoptedCovers'], [platform])
+        self.assertEqual(horizontal['originalDimensions'], [1440, 1080])
+        self.assertEqual(vertical['originalDimensions'], [120, 160])
+        for item, ref in [(horizontal, cover), (vertical, self.portrait)]:
+            self.assertEqual(self.client.get(item['thumbnailUrl']).headers['content-type'], 'image/webp')
+            original_bytes = Path(ref['absolute_file']).read_bytes()
+            self.assertEqual(self.client.get(item['url']).content, original_bytes)
+            downloaded = self.client.get(item['url']+'?download=true')
+            self.assertEqual(downloaded.content, original_bytes)
+            self.assertIn('attachment', downloaded.headers['content-disposition'])
+        self.assertEqual(self.client.get(prepared['url']).status_code, 404)
+        self.assertEqual(self.client.get(prepared['url']+'?thumbnail=768').status_code, 404)
+        other = initialize_video(self.root, 'V002', '隔离归属')
+        other_url = horizontal['url'].replace(f'/publication-videos/{quote(self.project.name)}/',
+                                              f'/publication-videos/{quote(other.name)}/', 1)
+        self.assertEqual(self.client.get(other_url).status_code, 404)
+        self.assertFalse(preparation.exists())
 
     def test_final_file_metadata_is_independent_and_follows_replacement(self):
         film, _, _ = self.prepare()

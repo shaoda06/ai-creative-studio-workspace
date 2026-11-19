@@ -135,6 +135,21 @@ def plain(value):
     return html.unescape(re.sub(r'<br\s*/?>', '\n', value, flags=re.I))
 
 
+def adopted_covers(root, project, doc):
+    platforms = {}
+    for row in records(doc, '当前采用'):
+        slot = re.fullmatch(r'封面/([^/]+)/(横版|竖版)', row['用途'])
+        if not slot:
+            continue
+        ref = media_reference(root, project/'README.md', row['资源引用'])
+        path = resources.local(root, ref['file'])
+        if path.suffix.lower() not in resources.KINDS['图片']:
+            raise ValueError('已采用封面须引用图片：'+row['用途'])
+        platform, orientation = slot.groups()
+        platforms.setdefault(platform, {})[orientation] = path
+    return platforms
+
+
 def detail(root, name, api):
     project, identity, title, doc = project_context(root, name)
     rows = preparations(root, project, identity, title)
@@ -180,13 +195,24 @@ def detail(root, name, api):
             continue
         finals.append({**media(path, 'video'), **info})
     finals.sort(key=lambda item: item['fileTime'], reverse=True)
+    covers = [
+        {'platform': platform, 'covers': [
+            {'label': orientation+'封面', 'media': media(slots[orientation], 'image', include_dimensions=True)}
+            for orientation in ('横版', '竖版') if orientation in slots
+        ]}
+        for platform, slots in adopted_covers(root, project, doc).items()
+    ]
     return {'project': name, 'id': identity, 'title': title, 'finals': finals,
-            'materials': materials, 'history': history}
+            'adoptedCovers': covers, 'materials': materials, 'history': history}
 
 
 def media_file(root, name, key):
     project, identity, title, doc = project_context(root, name)
-    allowed = set(final_files(project))
+    target = resources.local(root, key)
+    if target in final_files(project):
+        return target
+    if any(target in slots.values() for slots in adopted_covers(root, project, doc).values()):
+        return target
     for source, rows in [(project/'发布资料.md', preparations(root, project, identity, title)),
                          (project/'README.md', records(doc, '发布记录'))]:
         for row in rows:
@@ -194,12 +220,9 @@ def media_file(root, name, key):
                 if row[field] not in MISSING:
                     ref = media_reference(root, source, row[field])
                     path = resources.local(root, ref['file'])
-                    if path.suffix.lower() in resources.KINDS['图片']:
-                        allowed.add(path)
-    target = resources.local(root, key)
-    if target not in allowed:
-        raise FileNotFoundError('不是本视频成片或已引用的发布封面')
-    return target
+                    if path == target and path.suffix.lower() in resources.KINDS['图片']:
+                        return target
+    raise FileNotFoundError('不是本视频成片或已采用、已引用的封面')
 
 
 def retarget_final_links(source, text, before, after):

@@ -18,6 +18,8 @@
 .chloe-publication-files td.chloe-publication-file-name{text-align:left}
 .chloe-publication-file-actions{justify-content:center;flex-wrap:nowrap}
 .chloe-publication-directory-heading{justify-content:space-between}
+.chloe-publication-adopted-covers>section+section{margin-top:20px}
+.chloe-publication-cover-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start;max-width:720px}
 .chloe-publication-upload-form{display:grid;gap:16px}
 .chloe-publication-upload-actions{justify-content:flex-end}
 .chloe-publication-name-row{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
