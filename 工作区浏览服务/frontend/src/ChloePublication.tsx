@@ -69,6 +69,16 @@ function MediaDimensions({ width, height }: { width: number; height: number }) {
   return <>{width} × {height} <span className="muted">· {commonMediaAspect(width, height)}</span></>;
 }
 
+function PublicationMediaDetails({ media }: { media: FileItem | null | undefined }) {
+  const size = media?.originalDimensions;
+  return <div className="chloe-publication-dimensions">
+    <span><span className="field-label">尺寸和比例</span>
+      {size ? <MediaDimensions width={size[0]} height={size[1]} /> : <span className="muted">—</span>}
+    </span>
+    {media?.url && <DownloadButton appearance="link" url={media.url} filename={media.name} title={media.name} label="下载" />}
+  </div>;
+}
+
 export function ChloePublication({ title, baseUrl, selected, onSelect }: {
   title: string; baseUrl: string; selected: string | null; onSelect: (value: string | null) => void;
 }) {
@@ -154,8 +164,9 @@ function AdoptedCovers({ platforms }: { platforms: PlatformCovers[] }) {
       <h3>{platform}</h3>
       <div className="chloe-publication-cover-pair">
         {covers.map(({ label, media }) => <AssetMediaCard key={media.key + label} title={label}
-          item={{ media }} revision={0} previewLayout="fixed" showAspectRatio fullscreenPreview showVersion={false} showFileActions={false}
-          titleActions={<DownloadButton url={media.url!} filename={media.name} label={`下载${label}`} title={media.name} />} />)}
+          item={{ media }} revision={0} previewLayout="fixed" fullscreenPreview showPreviewCaption={false} showVersion={false} showFileActions={false}>
+          <PublicationMediaDetails media={media} />
+        </AssetMediaCard>)}
       </div>
     </section>) : <p className="muted">暂无已采用封面。</p>}
   </section>;
@@ -183,7 +194,6 @@ function PublicationMaterials({ materials, versioned, materialId, onMaterialChan
   const videoTab = mediaTab === 'video';
   const mediaLabel = videoTab ? '本次视频' : mediaTab === 'landscape' ? '横版封面' : '竖版封面';
   const media = videoTab ? material?.film : material?.covers.find(item => item.label === mediaLabel)?.media;
-  const size = media?.originalDimensions;
   const product = material ? ['商品', '款式或SKU', '挂品链接'].filter(field => !missing.has(material.fields[field]))
     .map(field => `${field}：${material.fields[field]}`).join('\n') : '';
   return <>
@@ -229,10 +239,7 @@ function PublicationMaterials({ materials, versioned, materialId, onMaterialChan
         <section aria-label="发布媒体" className="chloe-publication-column chloe-publication-media-column">
           <UnderlineTabs label="发布媒体分类" items={mediaTabs} selected={mediaTab} onChange={setMediaTab} />
           <section aria-label={mediaLabel} className="chloe-publication-preview">
-            <p className="chloe-publication-dimensions"><span className="field-label">尺寸和比例</span>
-              {size ? <MediaDimensions width={size[0]} height={size[1]} /> : <span className="muted">—</span>}
-              {material.edition && media?.url && <DownloadButton url={media.url} filename={media.name} title={media.name} label={`下载${mediaLabel}`} />}
-            </p>
+            <PublicationMediaDetails media={media} />
             <AssetMediaCard key={media?.url || mediaLabel} title={mediaLabel} hideTitle previewLayout="fill"
               fullscreenPreview showPreviewCaption={false} revision={0}
               item={{ media: media || undefined, emptyLabel: videoTab ? '尚未指定本次发布使用的成片。' : `尚未准备${mediaLabel}。` }}

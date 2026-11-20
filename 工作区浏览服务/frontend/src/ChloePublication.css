@@ -4,8 +4,9 @@
 .chloe-publication-column{display:grid;gap:16px;min-width:0}
 .chloe-publication-media-column{contain:size;grid-template-rows:auto minmax(0,1fr)}
 .chloe-publication-preview{display:grid;grid-template-rows:auto minmax(0,1fr);gap:8px}
-.chloe-publication-dimensions{margin:0}
-.chloe-publication-dimensions>.field-label{margin-right:8px}
+.chloe-publication-dimensions{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.chloe-publication-dimensions .field-label{margin-right:8px}
+.chloe-publication-dimensions>.link-button{flex-shrink:0}
 .chloe-publication-copy{display:grid;gap:20px;min-width:0}
 .chloe-publication-text{white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
 .chloe-publication-product{display:grid;grid-template-columns:110px minmax(0,1fr) auto;align-items:start;gap:12px;margin:12px 0}

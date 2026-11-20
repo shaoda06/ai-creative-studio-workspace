@@ -169,7 +169,9 @@ try {
   assert.equal(heights[0],heights[1]);
   for(const [cover,label] of [[horizontal,'200 × 150 · 4:3'],[vertical,'120 × 160 · 3:4']]){
    assert.equal(await cover.locator('img').evaluate(el=>getComputedStyle(el).objectFit),'contain');
-   assert.equal((await cover.locator('..').locator('.asset-media-dimensions').innerText()).replace(/\s+/g,' '),`尺寸和比例：${label}`);
+   const caption=cover.locator('../..').locator('.chloe-publication-dimensions');
+   assert.ok((await caption.locator(':scope > span').innerText()).endsWith(label));
+   assert.equal(await caption.getByRole('button',{name:'下载',exact:true}).count(),1);
   }
   await releaseTab.focus();await page.keyboard.press('Enter');
   await platforms.waitFor();
@@ -263,11 +265,11 @@ try {
   for(const [tab,value] of [[landscapeTab,'200 × 150 · 4:3'],[portraitTab,'120 × 160 · 3:4'],[videoTab,'320 × 180 · 16:9']]){
    await tab.click();
    assert.equal(await dimensions.locator('.field-label').innerText(),'尺寸和比例');
-   assert.ok((await dimensions.innerText()).endsWith(value));
+   assert.ok((await dimensions.locator(':scope > span').innerText()).endsWith(value));
    assert.ok((await dimensions.boundingBox()).y < (await previewCard.boundingBox()).y);
    assert.equal(await previewCard.locator('.asset-media-preview-caption').count(),0);
    assert.equal(await productTab.getAttribute('aria-current'),'page');
-   assert.equal(await mediaArea.getByRole('button',{name:/^下载/}).count(),0);
+   assert.equal(await dimensions.getByRole('button',{name:'下载',exact:true}).count(),1);
    const bounds=await previewCard.boundingBox();
    assert.deepEqual([bounds.width,bounds.height],[firstCard.width,firstCard.height]);
    assert.equal(await matchColumnHeights(),productHeight);
@@ -556,9 +558,10 @@ try {
    const original=page.getByRole('dialog',{name:label,exact:true});
    assert.equal(await original.getByRole('img').getAttribute('src'),media.url);
    await page.keyboard.press('Escape');
-   const download=page.waitForEvent('download');
-   await adopted.getByRole('button',{name:`下载${label}`,exact:true}).click();
-   assert.equal((await download).suggestedFilename(),media.name);
+   const link=adopted.getByRole('article').filter({has:page.getByRole('heading',{name:label,exact:true})})
+    .getByRole('button',{name:'下载',exact:true});
+   const [download]=await Promise.all([page.waitForEvent('download'),link.click()]);
+   assert.equal(download.suggestedFilename(),media.name);
   }
   await releaseTab.click();
   failDetail=true;await page.reload();await page.getByRole('button',{name:'重新读取',exact:true}).waitFor();
@@ -587,6 +590,14 @@ try {
   await upper.getByRole('button',{name:'Q001 · 抖音',exact:true}).click();
   assert.match(new URL(page.url()).hash,/publicationMaterial=Q001$/);
   assert.equal(await releaseTitle.innerText(),'上篇的新标题');
+  for (const tab of [landscapeTab, portraitTab, videoTab]) {
+   await tab.click();
+   const download=dimensions.getByRole('button',{name:'下载',exact:true});
+   assert.deepEqual(await download.evaluate(button=>{
+    const style=getComputedStyle(button),row=button.parentElement.getBoundingClientRect();
+    return [style.fontSize,style.textDecorationLine,style.borderTopWidth,Math.abs(button.getBoundingClientRect().right-row.right)<1];
+   }),['13px','underline','0px',true]);
+  }
   await historyTab.click();
   await history.getByRole('article').first().getByRole('button',{name:'查看提交版本',exact:true}).click();
   assert.match(decodeURIComponent(new URL(page.url()).hash),/publicationMaterial=Q001@V001$/);
