@@ -9,6 +9,9 @@ from chloe_production import (state, local, link_path, fields, document, directo
                               prompt_sections, check_handoffs, scene_source, timeline_values, upstream_candidate,
                               SCENE_SLOT, VIDEO_PURPOSE)
 from chloe_documents import records, media_reference, MISSING
+from chloe_publication_records import video_progress
+from backend.chloe_read_cache import read_document
+from chloe_documents import template
 from backend.parsers import documents
 from backend.services.workspaces import jianying_links
 from backend.services.scene_postprocess import review_output
@@ -219,12 +222,15 @@ def segment_data(data, api, adopted_refs, part, *, summary=False):
 
 def items(projects,name,space_api):
     project=projects.project(name)
-    return [production_item(name, fields(document(project,'README.md'),'定位与当前进度'))]
+    identity, title = name.split('-', 1)
+    doc = read_document(project.parent.parent, project/'README.md', template('chloe-creative', '视频README模板.md'),
+                        {'identity': identity, 'title': title})
+    return [production_item(name, video_progress(doc))]
 
 
 def production_item(name, progress):
     status=progress['视频状态']
-    color={'制作中':'blue','待发布':'orange','已发布':'green'}[status]
+    color={'制作中':'blue','待发布':'orange','部分发布':'orange','已发布':'green'}[status]
     return {'kind':'group','name':name,'title':progress['视频名称'],'key':'README.md',
              'statusHtml':f'<span class="status-badge status-{color}">{status}</span>',
              'workStatusLabel':status,'hasArchive':False}

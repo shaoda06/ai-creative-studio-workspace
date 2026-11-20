@@ -41,7 +41,15 @@ try:
                             '未取得','2026-11-18T21:00:00+08:00','立即发布','已发布','sample-002','https://example.com/post/002','示例安排','https://example.com/post/002'])
  detail=publication.detail(x.root,x.project.name,x.api)
  images={c['media']['url']:base64.b64encode((x.root/c['media']['key']).read_bytes()).decode() for m in detail['materials'] for c in m['covers']}
- print(json.dumps({'list':publication.listing(x.root,x.api),'detail':detail,'images':images}))
+ listing=publication.listing(x.root,x.api)
+ from chloe_publication_migrate import migration,save
+ project, changes=migration(x.root,x.project.name,{'Q001':'上篇','Q002':'下篇'},{'Q001':'纳入','Q002':'纳入'},set())
+ save(project,changes,x.base/'backup')
+ first=next(line for line in path.read_text().splitlines() if line.startswith('| Q001 | V001 |'))
+ latest=first.replace('| V001 |','| V002 |').replace('一件上衣的日常搭配','上篇的新标题')
+ x.append(path,'发布资料',[cell.strip() for cell in latest.strip('|').split('|')])
+ multi=publication.detail(x.root,x.project.name,x.api)
+ print(json.dumps({'list':listing,'detail':detail,'images':images,'multi':multi}))
 finally:x.doCleanups()
 `],{cwd:tool,encoding:'utf8'}));
 const listItems=[{...fixture.list[0],id:'V002',project:'V002-测试',status:'待发布'}, {...fixture.list[0],id:'V1000',project:'V1000-测试',status:'已发布'}, ...fixture.list, {...fixture.list[0],id:'V010',project:'V010-测试'}];
@@ -61,7 +69,7 @@ try {
   const context=await browser.newContext({viewport:{width,height},timezoneId:'America/Los_Angeles',permissions:['clipboard-read','clipboard-write']});
   const page=await context.newPage();page.setDefaultTimeout(10000);
   const errors=[],unexpected=[],writes=[];let failList=true, failDetail=false, empty=false, noMaterial=false, missingPortrait=false, failDelete=true, removed=false, hasUpload=false;
-  let uploadedFile=uploaded, pendingDownload, materialsOverride;
+  let uploadedFile=uploaded, pendingDownload, materialsOverride, versioned=false;
   page.on('pageerror',e=>errors.push(String(e)));
   await page.route('**/api/**',async route=>{
    const request=route.request(),path=decodeURIComponent(new URL(request.url()).pathname);
@@ -91,7 +99,7 @@ try {
     return route.fulfill({json:{kind:'group',name:item.project,statusHtml:`<span class="status-badge status-${color}">${item.status}</span>`,scenes:['whole'],segments:{whole:[{id:'P001',duration:20,videos:[]}]}}});
    }
    if(path.endsWith('/publication-videos'))return failList?route.fulfill({status:409,body:'隔离列表错误'}):route.fulfill({json:empty?[]:listItems});
-   if(path.endsWith('/publication-videos/'+fixture.detail.project))return failDetail?route.fulfill({status:409,body:'隔离资料错误'}):route.fulfill({json:noMaterial?{...fixture.detail,materials:[],finals:[],history:[]}:missingPortrait?{...fixture.detail,materials:fixture.detail.materials.map(m=>({...m,covers:m.covers.map((c,i)=>i===1?{...c,media:null}:c)}))}:{...fixture.detail,materials:materialsOverride??fixture.detail.materials,finals:[...(hasUpload?[uploadedFile]:[]),...fixture.detail.finals.filter(f=>!removed||f.key!==removable.key)]} });
+   if(path.endsWith('/publication-videos/'+fixture.detail.project))return failDetail?route.fulfill({status:409,body:'隔离资料错误'}):route.fulfill({json:versioned?fixture.multi:noMaterial?{...fixture.detail,materials:[],finals:[],history:[]}:missingPortrait?{...fixture.detail,materials:fixture.detail.materials.map(m=>({...m,covers:m.covers.map((c,i)=>i===1?{...c,media:null}:c)}))}:{...fixture.detail,materials:materialsOverride??fixture.detail.materials,finals:[...(hasUpload?[uploadedFile]:[]),...fixture.detail.finals.filter(f=>!removed||f.key!==removable.key)]} });
    if(path.endsWith('.webm')){
     if(path===decodeURIComponent(fixture.detail.finals[0].url))await pendingDownload?.promise;
     return route.fulfill({contentType:'video/webm',body:video,headers:{'Content-Disposition':"inline; filename*=utf-8''"+encodeURIComponent('最终成片.webm')}});
@@ -104,7 +112,7 @@ try {
   failList=false;await page.getByRole('button',{name:'重新读取',exact:true}).click();
   const cards=page.locator('.episode-grid > .episode-button');
   await cards.first().waitFor();
-  assert.deepEqual(await page.locator('[aria-label="作品发布统计"] > span').allTextContents(), ['共 4 部', ...['制作中','待发布','已发布'].map(status=>`${status} ${listItems.filter(item=>item.status===status).length} 部`)]);
+  assert.deepEqual(await page.locator('[aria-label="作品发布统计"] > span').allTextContents(), ['共 4 部', ...['制作中','待发布','部分发布','已发布'].map(status=>`${status} ${listItems.filter(item=>item.status===status).length} 部`)]);
   assert.deepEqual(await cards.locator('strong').allTextContents(),['V1000','V010','V002',fixture.list[0].id]);
   const filter=page.getByRole('searchbox',{name:'筛选作品编号',exact:true});
   await filter.fill(' v002 ');
@@ -552,9 +560,26 @@ try {
   await page.getByRole('button',{name:'成片与发布',exact:true}).click();
   await cards.first().waitFor();
   assert.equal(await tabs.count(),0);
+  versioned=true;
+  await card.click();
+  const editionArea=detail.getByRole('region',{name:'成片版本',exact:true});
+  await editionArea.getByRole('heading',{name:'上篇 · CF001',exact:true}).waitFor();
+  assert.equal(await editionArea.getByRole('heading',{name:'下篇 · CF002',exact:true}).count(),1);
+  assert.deepEqual(await tabs.getByRole('button').allTextContents(),['成片管理','发布准备','发布记录']);
+  await editionArea.getByRole('button',{name:'Q001 · 抖音',exact:true}).click();
+  assert.match(new URL(page.url()).hash,/publicationMaterial=Q001$/);
+  assert.equal(await releaseTitle.innerText(),'上篇的新标题');
+  await historyTab.click();
+  await history.getByRole('article').first().getByRole('button',{name:'查看提交版本',exact:true}).click();
+  assert.match(decodeURIComponent(new URL(page.url()).hash),/publicationMaterial=Q001@V001$/);
+  assert.equal(await releaseTitle.innerText(),'一件上衣的日常搭配');
+  await page.reload();
+  assert.equal(await releaseTitle.innerText(),'一件上衣的日常搭配');
+  await page.getByRole('button',{name:'成片与发布',exact:true}).click();
+  await cards.first().waitFor();
   empty=true;await page.reload();
   await page.getByText('暂无视频项目。',{exact:false}).waitFor();
-  assert.deepEqual(await page.locator('[aria-label="作品发布统计"] > span').allTextContents(), ['共 0 部','制作中 0 部','待发布 0 部','已发布 0 部']);
+  assert.deepEqual(await page.locator('[aria-label="作品发布统计"] > span').allTextContents(), ['共 0 部','制作中 0 部','待发布 0 部','部分发布 0 部','已发布 0 部']);
   assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);assert.deepEqual(writes,[decodeURIComponent(removable.url),decodeURIComponent(removable.url),uploadPath,decodeURIComponent(uploaded.url),decodeURIComponent(uploaded.url)]);
   await context.close();
  }

@@ -21,7 +21,7 @@ MEDIA = re.compile(r'\[(共用|本视频):((?:IMG|VID|AUD)-[a-zA-Z0-9-]+)@(V[0-9
 PREFIXES = {'事项编号': 'I', '记录编号': 'B', '事实编号': 'F', '条件编号': 'C', '卖点编号': 'S',
             '执行编号': 'E', '审阅编号': 'R', '返修编号': 'X', '交接编号': 'J',
             '发布编号': 'P', '采集编号': 'D', '复盘编号': 'R', '验证编号': 'T', '修订编号': 'U',
-            '核对编号': 'K', '镜头编号': 'SH', '资料编号': 'Q'}
+            '核对编号': 'K', '镜头编号': 'SH', '资料编号': 'Q', '成片编号': 'CF'}
 SOUND_TYPES = ('背景音乐', '环境声', '音效', '人物声音参考')
 REQUIRED_ASSET_IMAGES = {
     '模特说明.md': ('正面面部', '全身三视图原图'),
@@ -177,12 +177,16 @@ def outfit_styles(value):
     return [name for name in names if name != DEFAULT_OUTFIT_STYLE] or [DEFAULT_OUTFIT_STYLE]
 
 
-def read_document(root, path, source, substitutions, *, body=None, check_references=True):
+def read_document(root, path, source, substitutions, *, body=None, check_references=True, publication=None):
+    from chloe_publication_records import PUBLICATION_LINK, versioned
+
+    actual = parse(path.read_text('utf-8') if body is None else body)
+    if path.name == '发布资料.md' and versioned(actual):
+        source = template('chloe-handoff', '发布资料多版本模板.md')
     text = source.read_text('utf-8')
     for key, value in substitutions.items():
         text = text.replace('{{'+key+'}}', value)
     expected = parse(text)
-    actual = parse(path.read_text('utf-8') if body is None else body)
     if actual['title'] != expected['title']:
         raise ValueError('标题、对象编号或名称与模板／目录不一致')
     if [s['heading'] for s in actual['sections']] != [s['heading'] for s in expected['sections']]:
@@ -190,6 +194,8 @@ def read_document(root, path, source, substitutions, *, body=None, check_referen
     choices = enums()
     for section, schema in zip(actual['sections'], expected['sections']):
         tables = schema['tables']
+        if path.name == 'README.md' and section['heading'] == '发布记录' and PUBLICATION_LINK in section['text']:
+            tables = []
         if section['heading'] == '镜头与分镜' and section['tables']:
             # Previously filed scripts used this table, which remains readable.
             tables = [{'columns': ['镜头编号', '时长秒', '景别与构图', '主体与商品动作', '商品可见细节',
@@ -230,6 +236,10 @@ def read_document(root, path, source, substitutions, *, body=None, check_referen
                 pairs = [row] if fixed else zip(tab['columns'], row)
                 for field, value in pairs:
                     value_check(field, value, choices)
+                    if field == '资料版本' and not re.fullmatch(r'V\d{3,}', value):
+                        raise ValueError('资料版本须为 V001 等格式')
+                    if field == '发布范围' and value not in {'纳入', '备选', '停用', '待确认'}:
+                        raise ValueError('发布范围须为纳入、备选、停用或待确认')
                     if fixed and field in ('视频编号','资产编号','商品编号') and dict(base['rows'])[field] == substitutions.get('identity') and value != substitutions['identity']:
                         raise ValueError(field+'与目录不符')
                     if field in ('资产名称','视频名称','商品名称') and fixed and value != substitutions.get('title'):
@@ -261,6 +271,8 @@ def read_document(root, path, source, substitutions, *, body=None, check_referen
                     key = (row[0],)
                     if section['heading'] in ('输入记录','输出记录'):
                         key = (row[0], row[1])
+                    elif section['heading'] == '发布资料' and '资料版本' in record:
+                        key = (row[0], row[1])
                     elif section['heading'] == '效果数据':
                         key = (record['采集编号'],record['指标名称'],record['统计口径'])
                     elif field not in PREFIXES and section['heading'] not in ('当前采用','选品列表'):
@@ -269,7 +281,7 @@ def read_document(root, path, source, substitutions, *, body=None, check_referen
                         raise ValueError(section['heading']+'：记录身份重复 '+str(key))
                     seen.add(key)
     if check_references:
-        check_relations(root, path, actual)
+        check_relations(root, path, actual, publication=publication)
     elif path.name in REQUIRED_ASSET_IMAGES:
         status = asset_status(path, actual)
         if status['status'] == '可用' and status['missing_images']:
@@ -378,7 +390,7 @@ def check_outfit_sources(root, path, doc, source):
     raise ValueError('合成套装登记为可用前须关联正式图的已完成生图执行，并记录 1–5 项准确图片输入')
 
 
-def check_relations(root, path, doc):
+def check_relations(root, path, doc, *, publication=None):
     if path.name == '服装说明.md':
         info = {row['字段']: row['内容'] for row in records(doc, '服装信息')}
         form = info.get('服装形态')
@@ -522,6 +534,11 @@ def check_relations(root, path, doc):
                 raise ValueError('实际共用输入与共用引用表不一致')
         elif row['共用引用键'] != '不适用':
             raise ValueError('非视频共用输入的引用键须为不适用')
+    from chloe_publication_records import PUBLICATION_LINK, read_publication, validate, versioned
+
+    if versioned(doc):
+        validate(owner, path, doc)
+        return
     for row in records(doc, '发布资料'):
         if row['成片文件'] not in MISSING:
             match = LINK.fullmatch(row['成片文件'])
@@ -561,11 +578,21 @@ def check_relations(root, path, doc):
                 raise ValueError('已发布记录缺少实际授权或手动发布反馈依据')
             if not has_evidence(path, row['结果证据']):
                 raise ValueError('已发布记录的发布结果证据须链接原文件或来源URL')
-    if current:
+    history = records(doc, '发布记录')
+    linked_publication = any(section['heading'] == '发布记录' and PUBLICATION_LINK in section['text']
+                             for section in doc['sections'])
+    if current and linked_publication:
+        if publication is None:
+            publication = read_publication(root, owner)
+        if not versioned(publication) or current['视频状态'] == '已发布':
+            raise ValueError('新版发布记录须统一登记在发布资料，README 只保留制作状态')
+        history = records(publication, '发布记录')
+        doc['publication'] = publication
+    elif current:
         published = any(r['发布进展'] == '已发布' for r in records(doc,'发布记录'))
         if (current['视频状态'] == '已发布') != published:
             raise ValueError('视频状态与实际已发布记录不一致')
-    publication_rows = {r['发布编号']: r for r in records(doc, '发布记录')}
+    publication_rows = {r['发布编号']: r for r in history}
     for row in records(doc,'效果数据'):
         if row['发布编号'] not in publication_rows:
             raise ValueError('效果数据引用不存在的发布编号')
@@ -763,6 +790,8 @@ def check_manifest(owner, path):
 
 
 def check_workspace(root, only=None):
+    from chloe_publication_records import PUBLICATION_LINK, versioned
+
     results = []; errors = []
     entries = list(documents(root))
     if only is not None:
@@ -771,7 +800,12 @@ def check_workspace(root, only=None):
             raise ValueError('不是已登记的Chloe固定文档：'+str(only))
     for path, source, fields in entries:
         try:
-            read_document(root,path,source,fields)
+            doc = read_document(root, path, source, fields)
+            if path.name == '发布资料.md' and versioned(doc):
+                readme = parse((path.parent/'README.md').read_text('utf-8'))
+                if not any(section['heading'] == '发布记录' and PUBLICATION_LINK in section['text']
+                           and not section['tables'] for section in readme['sections']):
+                    raise ValueError('新版发布资料须在 README 发布记录保留唯一入口链接')
             results.append(path.relative_to(root).as_posix())
         except (ValueError, KeyError, TypeError, OSError) as error:
             errors.append({'file':str(path),'error':str(error)})

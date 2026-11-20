@@ -67,6 +67,9 @@ def _document_sources(root, path, source=None, *, summary=False):
     owner = owner_for(root, path)
     if owner != root / '综合资料':
         files.add(owner / '资源/共用引用.json')
+    if path.name == 'README.md' and owner / '发布资料.md' in links:
+        result.update(_document_sources(root, owner / '发布资料.md',
+            SKILLS / 'chloe-handoff/templates/发布资料多版本模板.md'))
     result.update((file, stamp(file)) for file in files)
     return result
 

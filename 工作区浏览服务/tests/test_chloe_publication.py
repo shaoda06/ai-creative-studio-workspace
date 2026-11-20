@@ -15,6 +15,8 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 from backend.chloe_publication import publication, router, write_router
+from chloe_publication_migrate import migration, save
+from chloe_publication_records import video_progress
 from chloe_init import initialize_workspace, initialize_project, initialize_video, write_template, SKILLS
 from chloe_documents import check_workspace
 from tests.http_case import HttpTestCase
@@ -94,6 +96,63 @@ class ChloePublicationTests(HttpTestCase):
         self.assertEqual(other.read_bytes(),before)
         self.assertEqual(len(self.client.get(self.url).json()['finals']),1)
         self.assertEqual(self.client.delete(url,headers={'Origin':'http://127.0.0.1'}).status_code,404)
+
+    def test_versioned_publication_preserves_receipt_and_derives_partial_status(self):
+        film, cover, path = self.prepare()
+        readme = self.project/'README.md'
+        initial = [readme.read_bytes(), path.read_bytes()]
+        names = {'Q001': '上篇', 'Q002': '下篇'}
+        self.append(path, '发布资料', ['Q002', *self.row[1:3], '待确定', *self.row[5:3:-1], *self.row[6:]])
+        self.append(readme, '发布记录', [
+            'P001', self.row[3], self.row[4], self.row[5], '[Q001](<发布资料.md>)', self.row[8],
+            self.row[10], self.row[11], '不适用', '2026-11-20T12:00:00+08:00', '立即发布',
+            '已发布', 'post-one', 'https://example.com/post', '授权示例', 'https://example.com/proof',
+        ])
+        readme.write_text(readme.read_text().replace('| 视频状态 | 制作中 |', '| 视频状态 | 已发布 |'))
+        before = [readme.read_bytes(), path.read_bytes()]
+        project, changes = migration(self.root, self.project.name, names, dict.fromkeys(names, '纳入'), set())
+        self.assertNotEqual(initial, before)
+        self.assertEqual([readme.read_bytes(), path.read_bytes()], before)
+        save(project, changes, self.base/'backup')
+        self.assertEqual([(self.base/'backup'/project.name/file.name).read_bytes() for file in (readme, path)], before)
+        self.assertFalse(migration(self.root, self.project.name, names, {}, set())[1])
+        self.assertEqual(check_workspace(self.root, readme)['errors'], [])
+        self.assertEqual(publication.listing(self.root,self.api)[0]['status'], '部分发布')
+        detail = self.client.get(self.url).json()
+        self.assertTrue(detail['versioned'])
+        self.assertEqual([edition['name'] for edition in detail['editions']], ['上篇', '下篇'])
+        self.assertIsNone(detail['materials'][1]['film'])
+        self.assertEqual(detail['history'][0]['materialId'], 'Q001@V001')
+        self.assertNotIn('标签', detail['history'][0]['fields'])
+        self.assertNotEqual(detail['materials'][0]['covers'][0]['media']['key'],
+                            detail['materials'][1]['covers'][0]['media']['key'])
+        original = path.read_text()
+        old_material = next(line for line in original.splitlines() if line.startswith('| Q001 | V001 |'))
+        replacement = old_material.replace('| V001 |', '| V002 |').replace(self.row[6], '重写后续标题')
+        self.append(path, '发布资料', [cell.strip() for cell in replacement.strip('|').split('|')])
+        detail = self.client.get(self.url).json()
+        versions = {item['id']: item for item in detail['materials']}
+        self.assertEqual(versions['Q001@V001']['fields']['标题'], self.row[6])
+        self.assertFalse(versions['Q001@V001']['current'])
+        self.assertTrue(versions['Q001@V002']['current'])
+        self.assertEqual(detail['history'][0]['materialId'], 'Q001@V001')
+        self.assertEqual(self.client.get(versions['Q001@V001']['covers'][0]['media']['url']).status_code, 200)
+        self.assertEqual(self.client.delete(self.url+'/files/'+film.relative_to(self.root).as_posix(),
+                                           headers={'Origin':'http://127.0.0.1'}).status_code, 409)
+        # Removing the other plan from the scope changes only the derived status.
+        path.write_text(path.read_text().replace('| Q002 | 纳入 |', '| Q002 | 备选 |'))
+        _, _, _, doc = publication.project_context(self.root, project.name)
+        self.assertEqual(video_progress(doc)['视频状态'], '已发布')
+        from backend.chloe_review import review
+        published_record = path.read_text()
+        path.write_text('\n'.join(line for line in published_record.splitlines() if not line.startswith('| P001 |'))+'\n')
+        review_data, _ = review.read(self.root)
+        self.assertEqual(review_data['videos'][0]['status'], '待发布')
+        self.assertEqual(review_data['videos'][0]['coverKey'], versions['Q001@V002']['covers'][1]['media']['key'])
+        self.assertEqual(review_data['videos'][0]['publications'], [])
+        path.write_text(published_record)
+        path.write_text(path.read_text().replace('| P001 | Q001@V001 |', '| P001 | Q001@V009 |'))
+        self.assertEqual(self.client.get(self.url).status_code, 409)
 
     def test_delete_rejects_referenced_and_out_of_scope_files(self):
         film, cover, material = self.prepare()

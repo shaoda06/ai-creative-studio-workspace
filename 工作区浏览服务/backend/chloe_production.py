@@ -8,6 +8,7 @@ from backend.chloe_thumbnails import production_thumbnail
 from backend.chloe_read_cache import read_document
 from backend.chloe_overview import fields
 from chloe_documents import MISSING, records, parse, media_reference, template
+from chloe_publication_records import video_progress
 import project_resources as resources
 
 router=APIRouter()
@@ -34,7 +35,7 @@ def video_card(space, name):
     identity, title = name.split('-', 1)
     substitutions = {'identity': identity, 'title': title}
     doc = read_document(space.root, project / 'README.md', template('chloe-creative', '视频README模板.md'), substitutions)
-    item = production.workbench(space).production_item(name, fields(doc, '定位与当前进度'))
+    item = production.workbench(space).production_item(name, video_progress(doc))
     rounds = json.loads((project / '制作轮次.json').read_text('utf-8'))['rounds']
     source_round = rounds[-1] if rounds else None
     by_number = {row['number']: row for row in rounds}

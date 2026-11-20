@@ -26,7 +26,8 @@ import './ChloePublication.css';
 import './components/EpisodeProduction.css';
 
 type Video = { project: string; id: string; title: string; status: string; finalCount: number; card?: FileItem };
-type Material = { id: string; fields: Record<string, string>; film: FileItem | null; covers: { label: string; media: FileItem | null }[] };
+type Material = { id: string; fields: Record<string, string>; film: FileItem | null; covers: { label: string; media: FileItem | null }[];
+  current?: boolean; edition?: string; scope?: string; progress?: string[] };
 type PlatformCovers = { platform: string; covers: { label: string; media: FileItem }[] };
 type FinalFile = FileItem & {
   fileTime: string;
@@ -34,12 +35,16 @@ type FinalFile = FileItem & {
   videoMetadata: { width: number; height: number; duration: number | null } | null;
 };
 type Publication = { project: string; id: string; title: string; finals: FinalFile[]; adoptedCovers: PlatformCovers[]; materials: Material[];
-  history: { fields: Record<string, string>; materialId: string | null; url: string | null }[] };
+  versioned: boolean; editions: { id: string; name: string; file: string | null }[];
+  history: { fields: Record<string, string>; materialId: string | null; effectiveId: string | null; url: string | null }[] };
 type PublicationTab = 'files' | 'release' | 'history';
 const publicationTabs: { value: PublicationTab; label: string }[] = [
   { value: 'files', label: '成片与封面' },
   { value: 'release', label: '发布资料' },
   { value: 'history', label: '发布记录' },
+];
+const versionedTabs: typeof publicationTabs = [
+  { value: 'files', label: '成片管理' }, { value: 'release', label: '发布准备' }, { value: 'history', label: '发布记录' },
 ];
 const informationTabs: { value: 'basic' | 'product'; label: string }[] = [
   { value: 'basic', label: '基础信息' },
@@ -95,7 +100,8 @@ function PublicationDetail({ baseUrl, project }: { baseUrl: string; project: str
   const [params, setParams] = useSearchParams();
   const requestedTab = params.get('publicationTab');
   const tab = requestedTab === 'release' || requestedTab === 'history' ? requestedTab : 'files';
-  const [materialId, setMaterialId] = useState('');
+  const [legacyMaterialId, setLegacyMaterialId] = useState('');
+  const materialId = params.get('publicationMaterial') || '';
   const url = `${baseUrl}/publication-videos/${encodeURIComponent(project)}`;
   const query = useQuery({ queryKey: ['chloe-publication-detail', baseUrl, project],
     queryFn: ({ signal }) => get<Publication>(url, signal), refetchInterval: 5000 });
@@ -111,20 +117,39 @@ function PublicationDetail({ baseUrl, project }: { baseUrl: string; project: str
     else next.set('publicationTab', value);
     setParams(next);
   };
+  const selectMaterial = (id: string) => {
+    if (!query.data?.versioned) {
+      setLegacyMaterialId(id);
+      selectTab('release');
+      return;
+    }
+    const next = new URLSearchParams(params);
+    next.set('publicationTab', 'release');
+    next.set('publicationMaterial', id);
+    setParams(next);
+  };
   return <section className="panel chloe-publication-detail" aria-label="作品成片与发布">
-    <UnderlineTabs label="成片与发布子页" items={publicationTabs} selected={tab} onChange={selectTab} />
+    <UnderlineTabs label="成片与发布子页" items={query.data?.versioned ? versionedTabs : publicationTabs} selected={tab} onChange={selectTab} />
     <PageCheckStatus queries={[query]} />
     <Result loading={query.isPending} error={query.error} retry={query.refetch} retrying={query.isFetching} />
     {query.data && <>
       {tab === 'files' && <>
         <FinalDirectory files={query.data.finals} uploadUrl={`${url}/files`} project={project} refresh={refreshFinals} />
-        <AdoptedCovers platforms={query.data.adoptedCovers} />
+        {query.data.versioned ? <section aria-label="成片版本" className="chloe-publication-adopted-covers">
+          <h2>成片版本</h2>
+          {query.data.editions.length ? query.data.editions.map(edition => <article key={edition.id} className="chloe-publication-history">
+            <h3>{edition.name} · {edition.id}</h3>
+            <p>{edition.file || '待登记成片'}</p>
+            <div className="chloe-publication-toolbar">
+              {query.data.materials.filter(item => item.current && item.fields['成片编号'] === edition.id).map(item =>
+                <LinkButton key={item.id} onClick={() => selectMaterial(item.fields['资料编号'])}>{item.fields['资料编号']} · {item.fields['平台']}</LinkButton>)}
+            </div>
+          </article>) : <p className="muted">暂无成片版本。</p>}
+        </section> : <AdoptedCovers platforms={query.data.adoptedCovers} />}
       </>}
-      {tab === 'release' && <PublicationMaterials materials={query.data.materials} materialId={materialId} onMaterialChange={setMaterialId} />}
-      {tab === 'history' && <PublicationHistory records={query.data.history} materials={query.data.materials} onViewMaterial={id => {
-        setMaterialId(id);
-        selectTab('release');
-      }} />}
+      {tab === 'release' && <PublicationMaterials materials={query.data.materials}
+        versioned={query.data.versioned} materialId={query.data.versioned ? materialId : legacyMaterialId} onMaterialChange={selectMaterial} />}
+      {tab === 'history' && <PublicationHistory records={query.data.history} materials={query.data.materials} onViewMaterial={selectMaterial} />}
     </>}
   </section>;
 }
@@ -143,19 +168,25 @@ function AdoptedCovers({ platforms }: { platforms: PlatformCovers[] }) {
   </section>;
 }
 
-function PublicationMaterials({ materials, materialId, onMaterialChange }: {
-  materials: Material[]; materialId: string; onMaterialChange: (value: string) => void;
+function PublicationMaterials({ materials, versioned, materialId, onMaterialChange }: {
+  materials: Material[]; versioned: boolean; materialId: string; onMaterialChange: (value: string) => void;
 }) {
   const [informationTab, setInformationTab] = useState<'basic' | 'product'>('basic');
   const [mediaTab, setMediaTab] = useState<'landscape' | 'portrait' | 'video'>('landscape');
   const available = materials.flatMap(material => {
     const platform = material.fields['平台']?.trim();
-    return platform && !missing.has(platform) ? [{ platform, material }] : [];
+    if (platform && !missing.has(platform)) return [{ platform, material }];
+    return versioned ? [{ platform: '平台待确定', material }] : [];
   });
-  const platforms = [...new Set(available.map(entry => entry.platform))];
-  const selected = available.find(entry => entry.material.id === materialId) || available.at(-1);
+  const current = available.filter(entry => entry.material.current !== false);
+  const selected = !versioned ? available.find(entry => entry.material.id === materialId) || current.at(-1)
+    : materialId ? available.find(entry => entry.material.id === materialId)
+    || current.find(entry => entry.material.fields['资料编号'] === materialId) : current[0];
+  const platforms = [...new Set([...current.map(entry => entry.platform), ...(selected ? [selected.platform] : [])])];
   const material = selected?.material;
-  const platformMaterials = available.filter(entry => entry.platform === selected?.platform);
+  const platformMaterials = available.filter(entry => entry.platform === selected?.platform
+    && (entry.material.current !== false || entry === selected));
+  const choose = (item: Material) => onMaterialChange(item.current ? item.fields['资料编号'] : item.id);
   const videoTab = mediaTab === 'video';
   const mediaLabel = videoTab ? '本次视频' : mediaTab === 'landscape' ? '横版封面' : '竖版封面';
   const media = videoTab ? material?.film : material?.covers.find(item => item.label === mediaLabel)?.media;
@@ -167,16 +198,22 @@ function PublicationMaterials({ materials, materialId, onMaterialChange }: {
       <UnderlineTabs label="发布平台" items={platforms.map(platform => ({ value: platform, label: platform }))}
         selected={selected.platform} onChange={platform => {
           if (platform === selected.platform) return;
-          const next = available.filter(entry => entry.platform === platform).at(-1);
-          if (next) onMaterialChange(next.material.id);
+          const matching = current.filter(entry => entry.platform === platform);
+          const next = versioned ? matching[0] : matching.at(-1);
+          if (next) choose(next.material);
         }} />
       <div className="chloe-publication-material-picker">
         <div>
           <TabSelect variant="field" label="选择发布资料"
-            items={platformMaterials.map(({ material: item }) => ({ value: item.id, label: `${item.id} · ${item.fields['标题']}` }))}
-            selected={material.id} onChange={onMaterialChange} />
+            items={platformMaterials.map(({ material: item }) => ({ value: item.id,
+              label: [item.id, item.edition, item.fields['标题']].filter(Boolean).join(' · ') }))}
+            selected={material.id} onChange={id => {
+              const entry = platformMaterials.find(item => item.material.id === id);
+              if (entry) choose(entry.material);
+            }} />
         </div>
       </div>
+      {material.edition && <p className="muted">{material.edition} · {material.scope} · {material.current ? (material.progress?.join(' / ') || '尚无发布记录') : '历史资料版本'}</p>}
       <div className="chloe-publication-preparation">
         <section aria-label="发布文字资料" className="chloe-publication-column">
           <UnderlineTabs label="发布信息分类" items={informationTabs} selected={informationTab} onChange={setInformationTab} />
@@ -201,6 +238,7 @@ function PublicationMaterials({ materials, materialId, onMaterialChange }: {
           <section aria-label={mediaLabel} className="chloe-publication-preview">
             <p className="chloe-publication-dimensions"><span className="field-label">尺寸和比例</span>
               {size ? <MediaDimensions width={size[0]} height={size[1]} /> : <span className="muted">—</span>}
+              {material.edition && media?.url && <DownloadButton url={media.url} filename={media.name} title={media.name} label={`下载${mediaLabel}`} />}
             </p>
             <AssetMediaCard key={media?.url || mediaLabel} title={mediaLabel} hideTitle previewLayout="fill"
               fullscreenPreview showPreviewCaption={false} revision={0}
@@ -209,7 +247,15 @@ function PublicationMaterials({ materials, materialId, onMaterialChange }: {
           </section>
         </section>
       </div>
-    </> : <p className="muted">暂无发布准备资料。</p>}
+      {material.edition && <section aria-label="发布设置" className="chloe-publication-history">
+        <h2>发布设置</h2>
+        {['自主声明', '可见范围', '保存权限', '拟定发布方式', '确认排期'].map(field => <p key={field}>
+          <strong>{field}：</strong>{material.fields[field].replace(/\[([^\]]+)\]\(<?[^)]+\)/g, '$1')}
+        </p>)}
+      </section>}
+    </> : <p className="muted">{versioned && materialId ? '未找到指定的发布资料版本。' : '暂无发布准备资料。'}
+      {versioned && materialId && current.length > 0 && <> <LinkButton onClick={() => choose(current[0].material)}>查看当前资料</LinkButton></>}
+    </p>}
   </>;
 }
 
@@ -223,15 +269,17 @@ function PublicationHistory({ records, materials, onViewMaterial }: {
 }) {
   const titles = new Map(materials.map(material => [material.id, material.fields['标题']]));
   return <section aria-label="发布记录"><h2>发布记录</h2>
-    {!records.length ? <p className="muted">暂无发布安排或结果。</p> : records.map(({ fields, materialId, url }) => {
-      const title = materialId ? titles.get(materialId) : undefined;
+    {!records.length ? <p className="muted">暂无发布安排或结果。</p> : records.map(({ fields, materialId, effectiveId, url }) => {
+      const title = titles.get(effectiveId || materialId || '');
       return <article key={fields['发布编号']} className="chloe-publication-history">
         <header className="chloe-publication-toolbar chloe-publication-history-heading">
           <h3>{title && !missing.has(title) && `${title} · `}{fields['发布编号']} · {fields['发布进展']}</h3>
-          {materialId && <LinkButton onClick={() => onViewMaterial(materialId)}>查看发布资料</LinkButton>}
+          {materialId && <LinkButton onClick={() => onViewMaterial(materialId)}>{fields['提交资料版本'] ? '查看提交版本' : '查看发布资料'}</LinkButton>}
+          {effectiveId && <LinkButton onClick={() => onViewMaterial(effectiveId)}>查看平台生效版本</LinkButton>}
         </header>
-        {['发布方式', '计划发布时间', '实际发布时间', '平台作品ID'].map(field => <p key={field}>
-          <strong>{field}：</strong>{field.endsWith('时间') ? <PublicationTime value={fields[field]} /> : fields[field]}
+        {['提交资料版本', '生效资料版本', '发布方式', '计划发布时间', '提交时间', '实际发布时间', '平台作品ID',
+          ...(fields['提交资料版本'] ? ['授权依据', '结果证据'] : [])].filter(field => field in fields).map(field => <p key={field}>
+          <strong>{field}：</strong>{field.endsWith('时间') ? <PublicationTime value={fields[field]} /> : fields[field].replace(/\[([^\]]+)\]\(<?[^)]+\)/g, '$1')}
         </p>)}
         {url && <a href={url} target="_blank" rel="noopener noreferrer">打开已发布作品</a>}
       </article>;

@@ -16,6 +16,8 @@ for skill in ('chloe-positioning', 'studio-workspace-browser', 'studio-video-pro
     sys.path.insert(0, str(SKILLS / skill / 'scripts'))
 
 from chloe_documents import LINK, MISSING, media_reference, read_document, records, template
+from chloe_publication_records import (final_path, publication_history, read_publication, receipt_revision,
+                                       revision_id, versioned, video_progress)
 import project_resources as resources
 from video_metadata import probe
 
@@ -111,21 +113,13 @@ def import_final(root, name, filename, stream):
     return {'name': filename, 'key': target.relative_to(root).as_posix()}
 
 
-def preparations(root, project, identity, title):
-    path = resources.local(root, (project/'发布资料.md').relative_to(root).as_posix())
-    if not path.exists():
-        return []
-    return records(read_document(root, path, template('chloe-handoff', '发布资料模板.md'),
-                                {'identity': identity, 'title': title}), '发布资料')
-
-
 def listing(root, api):
     result = []
     for path in sorted((root/'projects').glob('V*-*/README.md')):
         if (path.parent/'.archived').exists():
             continue
         project, identity, title, doc = project_context(root, path.parent.name)
-        current = {row['字段']: row['内容'] for row in records(doc, '定位与当前进度')}
+        current = video_progress(doc)
         result.append({'project': project.name, 'id': identity, 'title': title,
                        'status': current['视频状态'], 'finalCount': len(final_files(project))})
     return result
@@ -152,7 +146,15 @@ def adopted_covers(root, project, doc):
 
 def detail(root, name, api):
     project, identity, title, doc = project_context(root, name)
-    rows = preparations(root, project, identity, title)
+    release = doc.get('publication') or read_publication(root, project)
+    editions = {row['成片编号']: row for row in records(release, '成片版本')} if versioned(release) else {}
+    scopes = {row['资料编号']: row['发布范围'] for row in records(release, '发布计划')} if versioned(release) else {}
+    rows = records(release, '发布资料') if release is not None else []
+    _, receipts = publication_history(project, doc, release)
+    latest = {}
+    if versioned(release):
+        for row in sorted(rows, key=lambda row: int(row['资料版本'][1:])):
+            latest[row['资料编号']] = revision_id(row)
     base = f'{api}/publication-videos/{quote(name)}/files/'
     def media(path, kind, *, include_dimensions=False):
         key = path.relative_to(root).as_posix()
@@ -168,9 +170,10 @@ def detail(root, name, api):
     materials = []
     for row in rows:
         film = None
-        if row['成片文件'] not in MISSING:
-            path = (project / LINK.fullmatch(row['成片文件'])[2]).resolve()
-            film = media(path, 'video', include_dimensions=True)
+        edition = editions.get(row.get('成片编号'))
+        reference = edition['成片文件'] if edition else row['成片文件']
+        if reference not in MISSING:
+            film = media(final_path(project, reference), 'video', include_dimensions=True)
         covers = []
         for label in ('横版封面', '竖版封面'):
             image = None
@@ -178,15 +181,26 @@ def detail(root, name, api):
                 ref = media_reference(root, project/'发布资料.md', row[label+'引用'])
                 image = media(resources.local(root, ref['file']), 'image', include_dimensions=True)
             covers.append({'label': label, 'media': image})
-        materials.append({'id': row['资料编号'], 'fields': {k: plain(v) for k,v in row.items()}, 'film': film, 'covers': covers})
+        key = row['资料编号']
+        item = {'id': key, 'fields': {k: plain(v) for k,v in row.items()}, 'film': film, 'covers': covers}
+        if edition:
+            identity_version = revision_id(row)
+            item.update(id=identity_version, current=latest[key] == identity_version, edition=edition['成片名称'],
+                        scope=scopes[key], progress=sorted({
+                            receipt['发布进展'] for receipt in receipts
+                            if receipt_revision(receipt).split('@')[0] == key
+                        }))
+        materials.append(item)
     history = []
-    for row in records(doc, '发布记录'):
-        link = LINK.fullmatch(row['文案'])
+    for row in receipts:
+        link = LINK.fullmatch(row.get('文案', ''))
         public_link = LINK.fullmatch(row['发布链接'])
         public_url = public_link[2] if public_link else row['发布链接']
         public_url = public_url if urlsplit(public_url).scheme in {'http', 'https'} else None
         history.append({'url': public_url, 'fields': {k:plain(v) for k,v in row.items()},
-                        'materialId': link[1] if link and link[2] == '发布资料.md' else None})
+                        'materialId': (row['提交资料版本'] if row['提交资料版本'] not in MISSING else None)
+                        if versioned(release) else (link[1] if link and link[2] == '发布资料.md' else None),
+                        'effectiveId': row['生效资料版本'] if versioned(release) and row['生效资料版本'] not in MISSING else None})
     finals = []
     for path in final_files(project):
         try:
@@ -200,10 +214,13 @@ def detail(root, name, api):
             {'label': orientation+'封面', 'media': media(slots[orientation], 'image', include_dimensions=True)}
             for orientation in ('横版', '竖版') if orientation in slots
         ]}
-        for platform, slots in adopted_covers(root, project, doc).items()
+        for platform, slots in ({} if versioned(release) else adopted_covers(root, project, doc)).items()
     ]
     return {'project': name, 'id': identity, 'title': title, 'finals': finals,
-            'adoptedCovers': covers, 'materials': materials, 'history': history}
+            'adoptedCovers': covers, 'materials': materials, 'history': history, 'versioned': versioned(release),
+            'editions': [{'id': row['成片编号'], 'name': row['成片名称'],
+                          'file': (final_path(project, row['成片文件']).name if row['成片文件'] not in MISSING else None)}
+                         for row in editions.values()]}
 
 
 def media_file(root, name, key):
@@ -211,9 +228,10 @@ def media_file(root, name, key):
     target = resources.local(root, key)
     if target in final_files(project):
         return target
-    if any(target in slots.values() for slots in adopted_covers(root, project, doc).values()):
+    release = doc.get('publication') or read_publication(root, project)
+    if not versioned(release) and any(target in slots.values() for slots in adopted_covers(root, project, doc).values()):
         return target
-    for source, rows in [(project/'发布资料.md', preparations(root, project, identity, title)),
+    for source, rows in [(project/'发布资料.md', records(release, '发布资料') if release is not None else []),
                          (project/'README.md', records(doc, '发布记录'))]:
         for row in rows:
             for field in ('横版封面引用', '竖版封面引用'):

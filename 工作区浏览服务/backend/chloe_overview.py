@@ -5,6 +5,7 @@ import sys
 TOOL = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOL.parent / '.agents/skills/chloe-positioning/scripts'))
 from chloe_documents import records, template
+from chloe_publication_records import video_progress
 from backend.chloe_read_cache import read_document
 
 
@@ -16,7 +17,7 @@ def account_overview(root: Path):
         identity, title = path.parent.name.split('-', 1)
         doc = read_document(root, path, template('chloe-creative', '视频README模板.md'),
                             {'identity': identity, 'title': title})
-        videos.append({'project': path.parent.name, 'progress': fields(doc, '定位与当前进度')})
+        videos.append({'project': path.parent.name, 'progress': video_progress(doc)})
     return {'direction': fields(direction, '账号方向'), 'videos': videos}
 
 

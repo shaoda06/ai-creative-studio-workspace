@@ -41,10 +41,10 @@ def detail(name: str, request: Request):
     try:
         with final_change_lock:
             result = publication.detail(space.root, name, space.api)
-        for platform in result['adoptedCovers']:
+        for platform in result['adoptedCovers'] + result['materials']:
             for cover in platform['covers']:
                 item = cover['media']
-                if Path(item['name']).suffix.lower() in IMAGE_EXTENSIONS:
+                if item and Path(item['name']).suffix.lower() in IMAGE_EXTENSIONS:
                     item['thumbnailUrl'] = thumbnail_url(item['url'])
         return result
     except FileNotFoundError as error:
