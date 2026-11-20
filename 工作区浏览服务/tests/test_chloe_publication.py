@@ -121,6 +121,8 @@ class ChloePublicationTests(HttpTestCase):
         detail = self.client.get(self.url).json()
         self.assertTrue(detail['versioned'])
         self.assertEqual([edition['name'] for edition in detail['editions']], ['上篇', '下篇'])
+        self.assertEqual([edition['fileKey'] for edition in detail['editions']],
+                         [film.relative_to(self.root).as_posix(), None])
         self.assertIsNone(detail['materials'][1]['film'])
         self.assertEqual(detail['history'][0]['materialId'], 'Q001@V001')
         self.assertNotIn('标签', detail['history'][0]['fields'])

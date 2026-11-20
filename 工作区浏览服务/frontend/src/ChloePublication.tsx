@@ -30,12 +30,15 @@ type Material = { id: string; fields: Record<string, string>; film: FileItem | n
   current?: boolean; edition?: string; scope?: string; progress?: string[] };
 type PlatformCovers = { platform: string; covers: { label: string; media: FileItem }[] };
 type FinalFile = FileItem & {
+  key: string;
+  url: string;
   fileTime: string;
   fileTimeSource: 'created' | 'modified';
   videoMetadata: { width: number; height: number; duration: number | null } | null;
 };
+type Edition = { id: string; name: string; fileKey: string | null };
 type Publication = { project: string; id: string; title: string; finals: FinalFile[]; adoptedCovers: PlatformCovers[]; materials: Material[];
-  versioned: boolean; editions: { id: string; name: string; file: string | null }[];
+  versioned: boolean; editions: Edition[];
   history: { fields: Record<string, string>; materialId: string | null; effectiveId: string | null; url: string | null }[] };
 type PublicationTab = 'files' | 'release' | 'history';
 const publicationTabs: { value: PublicationTab; label: string }[] = [
@@ -58,9 +61,8 @@ const mediaTabs: { value: 'landscape' | 'portrait' | 'video'; label: string }[] 
   { value: 'video', label: '本次视频' },
 ];
 const missing = new Set(['待确定', '待核实', '未取得', '不适用', '无']);
-const fileTimeFormat = new Intl.DateTimeFormat('zh-CN', {
-  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-});
+const fileDateFormat = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' });
+const fileTimeFormat = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
 const publicationTimeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long', timeStyle: 'short', hourCycle: 'h23' });
 const durationFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
 function MediaDimensions({ width, height }: { width: number; height: number }) {
@@ -134,18 +136,9 @@ function PublicationDetail({ baseUrl, project }: { baseUrl: string; project: str
     <Result loading={query.isPending} error={query.error} retry={query.refetch} retrying={query.isFetching} />
     {query.data && <>
       {tab === 'files' && <>
-        <FinalDirectory files={query.data.finals} uploadUrl={`${url}/files`} project={project} refresh={refreshFinals} />
-        {query.data.versioned ? <section aria-label="成片版本" className="chloe-publication-adopted-covers">
-          <h2>成片版本</h2>
-          {query.data.editions.length ? query.data.editions.map(edition => <article key={edition.id} className="chloe-publication-history">
-            <h3>{edition.name} · {edition.id}</h3>
-            <p>{edition.file || '待登记成片'}</p>
-            <div className="chloe-publication-toolbar">
-              {query.data.materials.filter(item => item.current && item.fields['成片编号'] === edition.id).map(item =>
-                <LinkButton key={item.id} onClick={() => selectMaterial(item.fields['资料编号'])}>{item.fields['资料编号']} · {item.fields['平台']}</LinkButton>)}
-            </div>
-          </article>) : <p className="muted">暂无成片版本。</p>}
-        </section> : <AdoptedCovers platforms={query.data.adoptedCovers} />}
+        <FinalDirectory files={query.data.finals} editions={query.data.versioned ? query.data.editions : undefined}
+          materials={query.data.materials} onViewMaterial={selectMaterial} uploadUrl={`${url}/files`} project={project} refresh={refreshFinals} />
+        {!query.data.versioned && <AdoptedCovers platforms={query.data.adoptedCovers} />}
       </>}
       {tab === 'release' && <PublicationMaterials materials={query.data.materials}
         versioned={query.data.versioned} materialId={query.data.versioned ? materialId : legacyMaterialId} onMaterialChange={selectMaterial} />}
@@ -287,14 +280,21 @@ function PublicationHistory({ records, materials, onViewMaterial }: {
   </section>;
 }
 
-function FinalDirectory({ files, uploadUrl, project, refresh }: {
-  files: FinalFile[]; uploadUrl: string; project: string; refresh: () => Promise<unknown>;
+function FinalDirectory({ files, editions, materials, onViewMaterial, uploadUrl, project, refresh }: {
+  files: FinalFile[]; editions?: Edition[]; materials: Material[]; onViewMaterial: (id: string) => void;
+  uploadUrl: string; project: string; refresh: () => Promise<unknown>;
 }) {
   const [preview, setPreview] = useState<FileItem | null>(null);
   const [remove, setRemove] = useState<FileItem | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [upload, setUpload] = useState(false);
   const notify = useNotify();
+  const rows: { file: FinalFile | null; key: string; versions: Edition[] }[] = files.map(file => ({
+    file, key: file.key, versions: editions?.filter(edition => edition.fileKey === file.key) ?? [],
+  }));
+  for (const edition of editions ?? []) {
+    if (edition.fileKey === null) rows.push({ file: null, key: edition.id, versions: [edition] });
+  }
   async function deleteFile() {
     setDeleting(true);
     try {
@@ -313,29 +313,41 @@ function FinalDirectory({ files, uploadUrl, project, refresh }: {
         <h2>成片</h2><button type="button" onClick={() => setUpload(true)}>上传</button>
       </div>
       <div className="prose"><div className="table-scroll"><table className="chloe-publication-files" aria-label="成片文件">
-        <colgroup><col style={{ width: 170 }} /><col /><col style={{ width: 88 }} /><col style={{ width: 168 }} /><col style={{ width: 88 }} /><col style={{ width: 324 }} /></colgroup>
+        <colgroup><col style={{ width: 120 }} /><col /><col style={{ width: 88 }} /><col style={{ width: 136 }} />
+          <col style={{ width: 80 }} />{editions && <col style={{ width: 148 }} />}<col style={{ width: 272 }} /></colgroup>
         <thead><tr><th scope="col" title="优先显示文件创建时间，无法取得时显示修改时间">文件时间</th><th scope="col">文件名</th>
-          <th scope="col">文件类型</th><th scope="col">分辨率与比例</th><th scope="col">时长</th><th scope="col">操作</th></tr></thead>
-        <tbody>{files.length ? files.map(file => {
-          const metadata = file.videoMetadata;
-          const extensionAt = file.name.lastIndexOf('.');
-          return <tr key={file.key}>
-            <td><time dateTime={file.fileTime} title={file.fileTimeSource === 'created' ? '文件创建时间' : '文件修改时间'}>
-              {fileTimeFormat.format(new Date(file.fileTime))}
-            </time></td>
-            <td className="chloe-publication-file-name"><FinalName name={file.name.slice(0, extensionAt)} url={file.url!} refresh={refresh} /></td>
-            <td>{file.name.slice(extensionAt)}</td>
+          <th scope="col">文件类型</th><th scope="col">分辨率与比例</th><th scope="col">时长</th>
+          {editions && <th scope="col">发布资料</th>}<th scope="col">操作</th></tr></thead>
+        <tbody>{rows.length ? rows.map(({ file, key, versions }) => {
+          const metadata = file?.videoMetadata;
+          const extensionAt = file?.name.lastIndexOf('.');
+          const date = file && new Date(file.fileTime);
+          const related = materials.filter(item => item.current && versions.some(edition => edition.id === item.fields['成片编号']));
+          return <tr key={key}>
+            <td>{file && date ? <time className="chloe-publication-cell-stack" dateTime={file.fileTime} title={file.fileTimeSource === 'created' ? '文件创建时间' : '文件修改时间'}>
+              <span>{fileDateFormat.format(date)}</span><span>{fileTimeFormat.format(date)}</span>
+            </time> : '—'}</td>
+            <td className="chloe-publication-file-name">
+              {file && <FinalName name={file.name.slice(0, extensionAt)} url={file.url} refresh={refresh} />}
+              {versions.map(edition => <div key={edition.id} className={file ? 'muted' : undefined}>{edition.name} · {edition.id}</div>)}
+              {!file && <div className="muted">待登记成片</div>}
+            </td>
+            <td>{file ? file.name.slice(extensionAt) : '—'}</td>
             <td>{metadata && metadata.width > 0 && metadata.height > 0
-              ? <MediaDimensions width={metadata.width} height={metadata.height} />
+              ? <div className="chloe-publication-cell-stack"><span>{metadata.width} × {metadata.height}</span>
+                <span className="muted">{commonMediaAspect(metadata.width, metadata.height)}</span></div>
               : <span title="无法读取视频分辨率">—</span>}</td>
             <td>{metadata?.duration != null ? `${durationFormat.format(metadata.duration)} 秒` : <span title="无法读取视频时长">—</span>}</td>
-            <td><div className="chloe-publication-toolbar chloe-publication-file-actions">
-              <button onClick={() => setPreview(file)}>预览成片</button>
-              <DownloadButton url={file.url!} filename={file.name} label="下载" title={file.name} />
-              <button className="danger-button" onClick={() => setRemove(file)}>删除</button>
-            </div></td>
+            {editions && <td>{related.length ? related.map(item => <div key={item.id}>
+              <LinkButton onClick={() => onViewMaterial(item.fields['资料编号'])}>{item.fields['资料编号']} · {item.fields['平台']}</LinkButton>
+            </div>) : '—'}</td>}
+            <td>{file ? <div className="chloe-publication-file-actions">
+              <DownloadButton url={file.url} filename={file.name} label="下载" title={file.name} />
+              <button type="button" className="danger-button" onClick={() => setRemove(file)}>删除</button>
+              <button type="button" className="chloe-publication-file-preview" onClick={() => setPreview(file)}>预览成片</button>
+            </div> : '—'}</td>
           </tr>;
-        }) : <tr><td colSpan={6}>暂无成片</td></tr>}</tbody>
+        }) : <tr><td colSpan={editions ? 7 : 6}>暂无成片</td></tr>}</tbody>
       </table></div></div>
     </section>
     {upload && <FinalUpload url={uploadUrl}

@@ -48,6 +48,11 @@ try:
  first=next(line for line in path.read_text().splitlines() if line.startswith('| Q001 | V001 |'))
  latest=first.replace('| V001 |','| V002 |').replace('一件上衣的日常搭配','上篇的新标题')
  x.append(path,'发布资料',[cell.strip() for cell in latest.strip('|').split('|')])
+ x.append(path,'成片版本',['CF003','待登记版本','待确定'])
+ x.append(path,'发布计划',['Q003','纳入'])
+ pending=first.replace('| Q001 |','| Q003 |').replace('| CF001 |','| CF003 |')
+ x.append(path,'发布资料',[cell.strip() for cell in pending.strip('|').split('|')])
+ store_media(x.project, x.project/'成片/对照'/film.name, source=film)
  multi=publication.detail(x.root,x.project.name,x.api)
  print(json.dumps({'list':listing,'detail':detail,'images':images,'multi':multi}))
 finally:x.doCleanups()
@@ -291,11 +296,11 @@ try {
   assert.equal(await table.getByRole('button',{name:'重命名',exact:true}).evaluateAll(buttons=>
    buttons.every(button=>Math.abs(button.getBoundingClientRect().right-button.parentElement.getBoundingClientRect().right)<2)),true);
   assert.equal(await fileRows.first().locator('time').getAttribute('datetime'),fixture.detail.finals[0].fileTime);
-  assert.match(await fileRows.first().locator('time').innerText(),/\d{4}.*\d{2}:\d{2}:\d{2}/);
+  assert.match(await fileRows.first().locator('time').innerText(),/^\d{4}\/\d{2}\/\d{2}\n\d{2}:\d{2}:\d{2}$/);
   assert.equal(await fileRows.nth(0).getByRole('cell').nth(1).innerText(),fixture.detail.finals[0].name.replace(/\.webm$/,''));
   assert.equal(await fileRows.nth(0).getByRole('cell').nth(2).innerText(),'.webm');
-  assert.equal(await fileRows.nth(0).getByRole('cell').nth(3).innerText(),'1920 × 1088 · 16:9');
-  assert.equal(await fileRows.nth(1).getByRole('cell').nth(3).innerText(),'1088 × 1920 · 9:16');
+  assert.equal(await fileRows.nth(0).getByRole('cell').nth(3).innerText(),'1920 × 1088\n16:9');
+  assert.equal(await fileRows.nth(1).getByRole('cell').nth(3).innerText(),'1088 × 1920\n9:16');
   assert.equal(await fileRows.nth(0).getByRole('cell').nth(4).innerText(),'8 秒');
   assert.equal(await fileRows.nth(1).getByRole('cell').nth(4).innerText(),'12.35 秒');
   assert.equal(await fileRows.nth(2).getByRole('cell',{name:'—',exact:true}).count(),2);
@@ -305,12 +310,12 @@ try {
   }));
   const alignment=await table.evaluate(el=>{
    const row=el.querySelector('tbody tr'),cell=row.cells[1],actions=row.cells[5].querySelector('.chloe-publication-file-actions');
-   const buttons=actions.querySelectorAll('button'),left=buttons[0].getBoundingClientRect(),right=buttons[buttons.length-1].getBoundingClientRect(),box=actions.getBoundingClientRect();
-   return {vertical:getComputedStyle(cell).verticalAlign,align:getComputedStyle(cell).textAlign,
-    centered:Math.abs((left.left+right.right)/2-(box.left+box.right)/2)<2,oneLine:left.top===right.top,
-    containerWidth:box.width,buttonWidths:[...buttons].map(button=>button.getBoundingClientRect().width)};
+   const [download,remove,preview]=[...actions.querySelectorAll('button')].map(button=>button.getBoundingClientRect());
+   return {vertical:[...el.querySelectorAll('th,td')].every(cell=>getComputedStyle(cell).verticalAlign==='middle'),
+    align:getComputedStyle(cell).textAlign, top:download.top===remove.top && Math.abs(download.width-remove.width)<1,
+    preview:preview.top>=download.bottom && Math.abs(preview.left-download.left)<1 && Math.abs(preview.right-remove.right)<1};
   });
-  assert.ok(alignment.vertical==='middle' && alignment.align==='left' && alignment.centered && alignment.oneLine,JSON.stringify(alignment));
+  assert.deepEqual(alignment,{vertical:true,align:'left',top:true,preview:true});
   const removeRow=table.getByRole('row').filter({has:page.getByText('未引用成片',{exact:true})});
   const buttonStyles=await removeRow.getByRole('cell').nth(5).locator('button').evaluateAll(buttons=>buttons.map(button=>{const s=getComputedStyle(button);return {font:s.fontSize,height:button.getBoundingClientRect().height};}));
   assert(buttonStyles.every(style=>style.font==='14px' && style.height===buttonStyles[0].height));
@@ -339,8 +344,11 @@ try {
    busyLayout=await actionsCell.evaluate((cell,idleHeight)=>{
     const {left,right,height}=cell.getBoundingClientRect();
     const buttons=[...cell.querySelectorAll('button')].map(button=>button.getBoundingClientRect());
-    return Math.abs(height-idleHeight)<1 && buttons.length===3 && buttons.every(button=>
-     Math.abs(button.top-buttons[0].top)<1 && button.left>=left && button.right<=right);
+    const [download,remove,preview]=buttons;
+    return Math.abs(height-idleHeight)<1 && buttons.length===3
+      && buttons.every(button=>button.left>=left && button.right<=right)
+      && download.top===remove.top && Math.abs(download.width-remove.width)<1
+      && preview.top>=download.bottom && Math.abs(preview.width-(remove.right-download.left))<1;
    },idleBounds.height);
   } finally {
    pendingDownload.resolve();
@@ -348,7 +356,7 @@ try {
   }
   const exported=await fileDownload;assert.equal(exported.suggestedFilename(),fixture.detail.finals[0].name);
   assert.deepEqual(await readFile(await exported.path()),video);await exported.delete();
-  assert.equal(busyLayout,true,`${width}px 下载准备中三个操作同排且行高不变`);
+  assert.equal(busyLayout,true,`${width}px 下载准备中两行按钮布局和行高保持稳定`);
   await page.getByRole('button',{name:'预览成片',exact:true}).first().click();
   const dialog=page.getByRole('dialog');await dialog.waitFor();
   assert.equal(await dialog.locator('.file-action-links').count(),0);
@@ -562,11 +570,21 @@ try {
   assert.equal(await tabs.count(),0);
   versioned=true;
   await card.click();
-  const editionArea=detail.getByRole('region',{name:'成片版本',exact:true});
-  await editionArea.getByRole('heading',{name:'上篇 · CF001',exact:true}).waitFor();
-  assert.equal(await editionArea.getByRole('heading',{name:'下篇 · CF002',exact:true}).count(),1);
+  const editionTable=detail.getByRole('table',{name:'成片文件',exact:true});
+  const upper=editionTable.getByRole('row').filter({hasText:'上篇 · CF001'});
+  const lower=editionTable.getByRole('row').filter({hasText:'下篇 · CF002'});
+  const pending=editionTable.getByRole('row').filter({hasText:'待登记版本 · CF003'});
+  await upper.waitFor();
+  assert.equal(await detail.getByRole('table').count(),1);
+  assert.equal(await detail.getByRole('region',{name:'成片版本',exact:true}).count(),0);
+  assert.deepEqual(await editionTable.getByRole('columnheader').allTextContents(),['文件时间','文件名','文件类型','分辨率与比例','时长','发布资料','操作']);
+  assert.equal(await lower.getByRole('button',{name:'Q002 · 小红书',exact:true}).count(),1);
+  assert.equal(await pending.getByRole('button',{name:'Q003 · 抖音',exact:true}).count(),1);
+  assert.equal(await pending.getByRole('button',{name:'预览成片',exact:true}).count(),0);
+  assert.equal(await editionTable.getByText('最终成片',{exact:true}).count(),2);
+  assert.equal(await editionTable.getByRole('button',{name:'Q001 · 抖音',exact:true}).count(),1);
   assert.deepEqual(await tabs.getByRole('button').allTextContents(),['成片管理','发布准备','发布记录']);
-  await editionArea.getByRole('button',{name:'Q001 · 抖音',exact:true}).click();
+  await upper.getByRole('button',{name:'Q001 · 抖音',exact:true}).click();
   assert.match(new URL(page.url()).hash,/publicationMaterial=Q001$/);
   assert.equal(await releaseTitle.innerText(),'上篇的新标题');
   await historyTab.click();

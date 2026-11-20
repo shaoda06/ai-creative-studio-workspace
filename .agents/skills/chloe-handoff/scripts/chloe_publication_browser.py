@@ -216,11 +216,15 @@ def detail(root, name, api):
         ]}
         for platform, slots in ({} if versioned(release) else adopted_covers(root, project, doc)).items()
     ]
+    edition_items = []
+    for row in editions.values():
+        path = final_path(project, row['成片文件']) if row['成片文件'] not in MISSING else None
+        edition_items.append({'id': row['成片编号'], 'name': row['成片名称'],
+                              'file': path.name if path else None,
+                              'fileKey': path.relative_to(root).as_posix() if path else None})
     return {'project': name, 'id': identity, 'title': title, 'finals': finals,
             'adoptedCovers': covers, 'materials': materials, 'history': history, 'versioned': versioned(release),
-            'editions': [{'id': row['成片编号'], 'name': row['成片名称'],
-                          'file': (final_path(project, row['成片文件']).name if row['成片文件'] not in MISSING else None)}
-                         for row in editions.values()]}
+            'editions': edition_items}
 
 
 def media_file(root, name, key):
