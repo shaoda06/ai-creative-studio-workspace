@@ -105,7 +105,7 @@ export function ComponentShowcase({ onImplementation }: { onImplementation: () =
           <FilePicker label="示例视频文件" chooseLabel="选择视频" accept="video/*" fileName={sampleFileName}
             onSelect={file => setSampleFileName(file.name)} disabled={fieldsDisabled} />
         </Example>
-        <Example title="复选筛选条" rule="可同时勾选多项。无勾选时显示全部，右侧「清空」禁用。演示在本地更新勾选。" usage="Chloe 配饰、服装、姿态、声音及装配选材">
+        <Example title="复选筛选条" rule="标题与右侧操作之间保留顶边描线。可同时勾选多项。无勾选时显示全部，右侧「清空」禁用。演示在本地更新勾选。" usage="Chloe 配饰、服装、姿态、声音及装配选材">
           <CheckboxFilters options={['包袋', '耳饰', '项链']} selected={sampleFilters} onChange={setSampleFilters} />
         </Example>
       </>}

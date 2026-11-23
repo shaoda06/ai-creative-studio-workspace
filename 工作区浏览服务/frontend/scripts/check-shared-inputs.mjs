@@ -33,6 +33,14 @@ export async function checkSharedInputs(page, width, selfTest) {
   assert.ok(Math.abs(titleBox.y + titleBox.height / 2 - clearBox.y - clearBox.height / 2) < 2
     && manageBox.x + manageBox.width < clearBox.x && filterBox.x + filterBox.width - clearBox.x - clearBox.width < 20,
   '清空与标题同排，位于管理按钮右边并靠近右侧边缘');
+  const rule = await heading.evaluate(el => {
+    const line = getComputedStyle(el.parentElement, '::before');
+    const edge = getComputedStyle(el.closest('fieldset'));
+    return { width: parseFloat(line.width), stroke: line.borderTopWidth, color: line.borderTopColor,
+      edgeStroke: edge.borderTopWidth, edgeColor: edge.borderTopColor };
+  });
+  assert.ok(rule.width > 0 && rule.stroke === '1px' && rule.stroke === rule.edgeStroke && rule.color === rule.edgeColor,
+    `[${width}/分类筛选] 标题与操作之间应显示同色描线：${JSON.stringify(rule)}`);
   assert.ok(await clear.isDisabled());
   await music.focus();
   await page.keyboard.press('Space');
