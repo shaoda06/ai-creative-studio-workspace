@@ -5,6 +5,7 @@ from typing import Annotated, Callable
 
 from fastapi import Query, Request
 
+from backend.chloe_asset_adoptions import adoption_view
 from backend.services.read_views import view_response, views
 from project_resources import reuse_read_indexes
 
@@ -52,7 +53,17 @@ class AssetRow:
 
 def respond_asset_page(request: Request, space, endpoint, options: AssetPage, build, *, folders, scope=None, categories=(), source_snapshot=None):
     rows, revision = views.read((space.api, endpoint, scope), folders, build, source_snapshot=source_snapshot)
-    return view_response(request, revision, partial(asset_page, rows, options, categories))
+    if options.page is None or options.available or options.ids is not None:
+        return view_response(request, revision, partial(asset_page, rows, options, categories))
+    (_, by_asset), adoption_revision = adoption_view(space.root)
+
+    def page_with_adoptions():
+        page = asset_page(rows, options, categories)
+        page['items'] = [{**card, 'adoptionCount': len(by_asset.get(card['id'], ()))}
+                         for card in page['items']]
+        return page
+
+    return view_response(request, revision+adoption_revision, page_with_adoptions)
 
 
 def asset_page(rows, options: AssetPage, categories=()):

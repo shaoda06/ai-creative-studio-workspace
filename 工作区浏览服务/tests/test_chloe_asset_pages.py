@@ -13,7 +13,7 @@ class ChloeAssetPagesTests(unittest.TestCase):
     def test_etag_only_revalidates_the_requested_page_and_filters(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
-            space = SimpleNamespace(api='/example')
+            space = SimpleNamespace(api='/example', root=root)
             app = FastAPI()
             rows = [
                 AssetRow('C001', lambda: {'id': 'C001'}, '制作中'),
@@ -27,13 +27,14 @@ class ChloeAssetPagesTests(unittest.TestCase):
             with TestClient(app) as client:
                 url = '/assets?page=1&page_size=1'
                 first = client.get(url)
-                self.assertEqual(first.json()['items'], [{'id': 'C001'}])
+                self.assertEqual(first.json()['items'], [{'id': 'C001', 'adoptionCount': 0}])
                 headers = {'If-None-Match': first.headers['etag']}
                 self.assertEqual(client.get(url, headers=headers).status_code, 304)
                 for other in ('/assets?page=2&page_size=1', url + '&available=true'):
                     response = client.get(other, headers=headers)
                     self.assertEqual(response.status_code, 200)
-                    self.assertEqual(response.json()['items'], [{'id': 'C002'}])
+                    expected = {'id': 'C002'} if 'available=true' in other else {'id': 'C002', 'adoptionCount': 0}
+                    self.assertEqual(response.json()['items'], [expected])
                 self.assertEqual(client.get('/assets?ids=C002', headers=headers).json(), [{'id': 'C002'}])
 
     def test_filters_count_the_whole_catalog_and_only_build_the_current_page(self):

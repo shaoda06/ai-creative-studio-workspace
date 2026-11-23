@@ -57,6 +57,11 @@ try {
    if(path==='/api/service')return route.fulfill({json:{version,ready:true}});
    if(path==='/api/workspaces')return route.fulfill({json:[{id:'chloe',name:'Chloe AI视频带货',view:'chloe-commerce',...(taskMode ? {project_layout:'nested',projects:[{id:'甲项目',name:'甲项目'}]} : {projects:[]})} ]});
    if(path==='/api/task-monitor')return route.fulfill({json:{tasks:[],local_tasks:[],remote_nodes:[],local_counts:{},history_updated_at:{}}});
+   if(path.endsWith('/asset-adoptions')){
+    assert.equal(url.searchParams.get('work'),'V001-隔离演示');
+    return route.fulfill({json:[{id:'O001',name:'隔离套装',kind:'套装',query:'section=assets&asset=clothing&clothing=O001',
+      evidence:[{version:'IMG-sample@V001',via:['L001'],purpose:'正式成片'}]}]});
+   }
    if(path.endsWith('/后台任务状态.json'))return route.fulfill({json:{id:'isolated-task',status:'cancelled'}});
    if(path==='/api/workspaces/chloe/comfy/tasks/isolated-task/detail'){
     detailRequests++;
@@ -120,6 +125,12 @@ try {
   }
   await card.click();
   await page.locator('.episode-detail').waitFor();
+  const adoptedAssets=page.locator('.chloe-asset-adoptions');
+  await adoptedAssets.getByText('正式采用的公用素材',{exact:true}).click();
+  const outfit=adoptedAssets.getByRole('link',{name:'O001 · 隔离套装',exact:true});
+  await outfit.waitFor();
+  assert.match(await outfit.getAttribute('href'),/section=assets&asset=clothing&clothing=O001/);
+  await adoptedAssets.getByText('正式采用的公用素材',{exact:true}).click();
   assert.equal(await page.getByRole('region',{name:'选择制作记录'}).count(),0);
   assert.ok(page.url().includes('video='));
   const tabs=page.getByRole('navigation',{name:'作品制作内容'});

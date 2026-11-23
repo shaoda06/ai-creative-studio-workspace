@@ -357,15 +357,18 @@ try {
     assert.equal(await page.getByRole('dialog').locator('img').getAttribute('src'), '/component-samples/image.svg');
     await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click();
     const entryImageCards = showcase.locator('.asset-media-card-entry:not(.asset-media-card-selectable)');
-    assert.equal(await entryImageCards.count(), 5);
+    assert.equal(await entryImageCards.count(), 6);
+    const countedEntry = entryImageCards.filter({has:page.getByRole('heading',{name:'入口卡片示例',exact:true})});
+    assert.equal(await countedEntry.locator('.asset-media-field').textContent(),'被 2 条作品采用');
     for (const card of await entryImageCards.all()) {
       await contained(card, `${width}px / 入口图片卡片`);
       const title = await card.locator('h3').evaluate(el => ({height:el.getBoundingClientRect().height, lineHeight:parseFloat(getComputedStyle(el).lineHeight), ellipsis:getComputedStyle(el).textOverflow}));
       assert.ok(Math.abs(title.height-title.lineHeight)<=1);
       assert.equal(title.ellipsis,'ellipsis');
-      assert.equal(await card.locator('.asset-media-field,.asset-media-html-field,.asset-media-footer').count(),0);
+      assert.equal(await card.locator('.asset-media-html-field,.asset-media-footer').count(),0);
     }
-    assert.equal(await entryImageCards.locator('img').count(),3);
+    assert.equal(await entryImageCards.locator('.asset-media-field').count(),1);
+    assert.equal(await entryImageCards.locator('img').count(),4);
     assert.equal(await entryImageCards.locator('.asset-media-placeholder').count(),2);
     for (const badge of await entryImageCards.locator('.status-badge').all()) {
       await contained(badge, `${width}px / 入口图片卡片状态`);
@@ -385,8 +388,9 @@ try {
     await footerAction.click();
     await page.getByText('已操作示例卡片',{exact:true}).waitFor();
     assert.equal(page.url(),cardPage);
-    assert.equal(await entryImageCards.first().locator('img').getAttribute('src'), '/component-samples/image.svg?thumbnail=sample');
-    await entryImageCards.first().getByRole('button').click();
+    const thumbnailEntry=entryImageCards.filter({has:page.getByRole('heading',{name:/^入口卡片长标题/})});
+    assert.equal(await thumbnailEntry.locator('img').getAttribute('src'), '/component-samples/image.svg?thumbnail=sample');
+    await thumbnailEntry.getByRole('button').click();
     const imageDownload = page.getByRole('dialog').getByRole('link',{name:'下载',exact:true});
     assert.equal(new URL(await imageDownload.getAttribute('href')).search, '?download=true');
     assert.equal(await page.getByRole('dialog').locator('img').getAttribute('src'), '/component-samples/image.svg');

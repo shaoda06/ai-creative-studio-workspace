@@ -14,6 +14,7 @@ import { assetPaging, chloeAssetStatusBadges, useAssetList } from './chloeAssetP
 import type { ChloeAssetStatus } from './chloeAssetPages';
 import { Pagination } from './components/Pagination';
 import { ChloeAssetRecords } from './ChloeAssetRecords';
+import { adoptionCaption, ChloeAssetAdoptions } from './ChloeAssetAdoptions';
 import type { AssetDetail } from './ChloeModelDetail';
 import { OutfitStyleBadge, OutfitStyleManager, OutfitStyleSelect, useOutfitStyles } from './ChloeOutfitStyles';
 
@@ -23,7 +24,7 @@ interface ClothingClassification {
   outfitStyles?: string[];
 }
 export interface ReferenceAssetCard extends ClothingClassification {
-  id: string; name: string; status: ChloeAssetStatus; media: FileItem | null; type?: string | null;
+  id: string; name: string; status: ChloeAssetStatus; media: FileItem | null; type?: string | null; adoptionCount?: number;
 }
 export interface ReferenceAssetDetail extends AssetDetail, ClothingClassification {
   description: string; type?: string; composition?: string;
@@ -65,6 +66,7 @@ export function ChloeReferenceAssets({ kind, workspaceQuery }: { kind: Reference
   if (!isOutfit) types.sort((a, b) => a.localeCompare(b, 'zh-CN'));
   const renderCard = (item: ReferenceAssetCard) =>
     <AssetMediaCard key={item.id} title={`${item.id} · ${item.name}`} entry formal aspectRatio="natural" revision={0}
+      entryNote={adoptionCaption(item.adoptionCount)}
       badge={chloeAssetStatusBadges[item.status]}
       to={`${page}?${list}&${parameter}=${encodeURIComponent(item.id)}`}
       item={{media:item.media,emptyLabel:`尚未采用${label}展示图`}}>
@@ -150,6 +152,7 @@ export function ChloeReferenceAssetDetail({ kind, query, workspaceQuery }: { kin
             </div>)}</div></details>}
           </section>
         </div>
+        <ChloeAssetAdoptions asset={data.id} />
         <ChloeAssetRecords sections={data.sections} />
       </div>
     </div>}

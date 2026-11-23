@@ -11,10 +11,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 
 from backend.chloe_asset_pages import AssetPage, AssetRow, respond_asset_page
+from backend.chloe_asset_adoptions import adoption_view
 from backend.chloe_overview import fields
 from backend.chloe_thumbnails import IMAGE_EXTENSIONS, thumbnail_response, thumbnail_url
 from backend.parsers import documents
-from backend.services.read_views import respond_view
+from backend.services.read_views import view_response
 from chloe_documents import LINK, asset_status, media_reference, records, template
 from backend.chloe_read_cache import read_document, read_catalog_document, asset_sources, document_sources
 from backend.services.read_views import views, ReadViews
@@ -442,9 +443,16 @@ def request_space(request):
 def detail(identity: str, request: Request, view: Literal['base', 'images', 'looks'] | None = None, look: str | None = None, history: bool = False):
     space = request_space(request)
     try:
-        return respond_view(request, (space.api, 'shared-models', identity, view, look, history), [space.root / '综合资料'],
-                            lambda: model_detail(space.root, identity, space.api, view, look, history),
-                            source_snapshot=lambda: model_sources(space.root, identity, view, look, catalog=view == 'looks' and not look))
+        look_list = view == 'looks' and not look
+        data, revision = views.read((space.api, 'shared-models', identity, view, look, history), [space.root / '综合资料'],
+                                    lambda: model_detail(space.root, identity, space.api, view, look, history),
+                                    source_snapshot=lambda: model_sources(space.root, identity, view, look, catalog=look_list))
+        if look_list and data['looks']:
+            (_, by_asset), adoption_revision = adoption_view(space.root)
+            revision += adoption_revision
+            data = {**data, 'looks': [{**item, 'adoptionCount': len(by_asset.get(item['id'], ()))}
+                                      for item in data['looks']]}
+        return view_response(request, revision, lambda: data)
     except FileNotFoundError as error:
         raise HTTPException(404, str(error)) from error
     except ValueError as error:

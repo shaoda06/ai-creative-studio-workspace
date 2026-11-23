@@ -169,10 +169,14 @@ try {
    if(path==='/api/service')return route.fulfill({json:{version,ready:true}});
    if(path==='/api/workspaces')return route.fulfill({json:[{id:'chloe',name:'Chloe AI视频带货',view:'chloe-commerce',projects:[]}]});
    if(path==='/api/task-monitor')return route.fulfill({json:{tasks:[],local_tasks:[],remote_nodes:[],local_counts:{},history_updated_at:{}}});
+   if(path.endsWith('/asset-adoptions')){
+    assert.equal(new URL(route.request().url()).searchParams.get('asset'),'M001');
+    return route.fulfill({json:[{work:'V001-隔离演示',evidence:[{version:'IMG-sample@V001',via:['L001'],purpose:'正式成片'}]}]});
+   }
    if(path==='/api/workspaces/chloe/shared-voices') return route.fulfill({json:chloeAssetResponse(route.request().url(), [{id:'A001',name:'声音甲',description:'无',models:['M001'],media:{kind:'audio',name:'声音甲',key:'sample.wav',url:'/component-samples/tone.wav'},reference:{resource:'AUD-SAMPLE',version:'V001',duration:4}}])});
    if(path==='/api/workspaces/chloe/shared-models') {
     if(fail)return route.fulfill({status:409,json:{detail:'isolated invalid document'}});
-    const cards=structuredClone(sample.cards);
+    const cards=structuredClone(sample.cards).map(card=>({...card,adoptionCount:card.id==='M001'?1:0}));
     if(long){cards[0].name='LongModelName'.repeat(30);}
     return route.fulfill({json:chloeAssetResponse(route.request().url(), cards)});
    }
@@ -200,6 +204,8 @@ try {
   });
   await page.goto(server.resolvedUrls.local[0]+'#/spaces/chloe?section=assets');
   await page.getByRole('heading',{name:'M001 · 示例模特甲',exact:true}).waitFor();
+  await page.getByText('被 1 条作品采用',{exact:true}).waitFor();
+  await page.getByText('暂无正式采用记录',{exact:true}).waitFor();
   await page.waitForFunction(()=>document.querySelector('.asset-media-card img')?.naturalWidth===200);
   assert.equal(await page.locator('.asset-media-card').count(),2);
   assert.deepEqual(await page.locator('.asset-media-card .status-blue').allTextContents(),['制作中','制作中']);
@@ -218,7 +224,9 @@ try {
   assert.equal(await page.locator('section[aria-label="共用资产"] > h2').count(),0);
   await page.screenshot({path:output+`/${width}-cards.png`,fullPage:true});
   assert.equal(await page.getByRole('button',{name:'查看详情',exact:true}).count(),0);
-  assert.equal(await page.locator('.asset-media-field,.asset-media-footer').count(),0);
+  assert.equal(await page.locator('.asset-media-footer').count(),0);
+  assert.deepEqual((await page.locator('.asset-media-card .asset-media-field').allTextContents()).sort(),
+    ['暂无正式采用记录','被 1 条作品采用'].sort());
   const tabsBox=await page.getByRole('navigation',{name:'共用资产分类',exact:true}).boundingBox();
   const gridBox=await page.locator('.asset-media-grid').boundingBox();
   assert.ok(gridBox.y-tabsBox.y-tabsBox.height>=19);
@@ -231,6 +239,11 @@ try {
   assert.equal(await card.locator('button,a').count(),0);
   await card.focus(); await page.keyboard.press('Enter');
   await page.getByRole('heading',{name:'人物特征',exact:true}).waitFor();
+  const adoptedWorks=page.locator('.chloe-asset-adoptions');
+  await adoptedWorks.getByText('采用该素材的作品',{exact:true}).click();
+  await adoptedWorks.getByRole('link',{name:'V001-隔离演示',exact:true}).waitFor();
+  assert.match(await adoptedWorks.getByRole('link',{name:'V001-隔离演示',exact:true}).getAttribute('href'),/section=production&video=/);
+  await adoptedWorks.getByText('采用该素材的作品',{exact:true}).click();
   await page.getByRole('region',{name:'声音信息',exact:true}).getByRole('link',{name:'A001 · 声音甲'}).waitFor();
   assert.equal(await page.getByRole('button',{name:'播放AUD-SAMPLE@V001',exact:true}).count(),1);
   const featureTable=page.locator('.prose-field-table table');
@@ -333,7 +346,7 @@ try {
   await page.getByRole('dialog').waitFor({state:'detached'});
   assert.doesNotMatch(page.url(),/ref=/);
 
-  const records=page.locator('.chloe-model-detail > details');
+  const records=page.locator('.chloe-model-detail > details').filter({has:page.getByText('资料与制作记录',{exact:true})});
   assert.equal(await records.count(),1);
   assert.equal(await records.getAttribute('open'),null);
   const summary=records.locator(':scope > summary');

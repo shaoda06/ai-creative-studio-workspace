@@ -1,6 +1,7 @@
 import { useChloeScope } from './chloeScope';
 import { ChloeModelVoices } from './ChloeModelVoices';
 import { ChloeAssetRecords } from './ChloeAssetRecords';
+import { adoptionCaption, ChloeAssetAdoptions } from './ChloeAssetAdoptions';
 import { FullscreenImage } from './components/FullscreenImage';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -23,7 +24,7 @@ export interface AssetDetail {
 }
 export interface ModelDetail extends AssetDetail {
   headShoulderBase: (Pick<ModelImage, 'resource' | 'version' | 'media'> & {sourceVersion: string}) | null;
-  looks: (AssetDetail & {status: ChloeAssetStatus; media: FileItem | null; description: string; clothing: {reference: string; executions: string[]; media: FileItem}[]})[];
+  looks: (AssetDetail & {status: ChloeAssetStatus; media: FileItem | null; description: string; clothing: {reference: string; executions: string[]; media: FileItem}[]; adoptionCount?: number})[];
 }
 const tabs = [{value:'info',label:'模特信息'},{value:'images',label:'模特图片'},{value:'looks',label:'造型'}];
 const originalPurpose = '全身三视图原图';
@@ -151,8 +152,10 @@ export function ChloeModelDetail({ query, workspaceQuery }: { query: UseQueryRes
         </div>
       </> : <section className="panel">
         {data.looks.length ? <div className="asset-media-grid">{data.looks.map(item=><AssetMediaCard key={item.id} title={`${item.id} · ${item.name}`} formal entry aspectRatio="natural" revision={0}
+          entryNote={adoptionCaption(item.adoptionCount)}
           badge={chloeAssetStatusBadges[item.status]} to={lookUrl(item.id)} item={{media:item.media,emptyLabel:'尚未采用全身三视图原图'}} />)}</div> : <p className="muted">暂无该模特的造型资料。</p>}
       </section>)}
+      {(tab !== 'looks' || look) && <ChloeAssetAdoptions key={look?.id ?? data.id} asset={look?.id ?? data.id} />}
       {(tab!=='looks' || look) && <ChloeAssetRecords key={`${data.id}/${look?.id || ''}`} sections={asset!.sections} lookId={look?.id}
         url={`${api}/shared-models/${encodeURIComponent(data.id)}?${new URLSearchParams({view:look ? 'looks' : 'images',history:'true',...(look ? {look:look.id} : {})})}`} />}
       </div>

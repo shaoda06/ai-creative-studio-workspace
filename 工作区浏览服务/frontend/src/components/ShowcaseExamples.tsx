@@ -195,7 +195,8 @@ export function ShowcaseExamples({ category }: { category: string }) {
           </div>
         </PreviewContext.Provider>
       </ComponentExample>
-      <ComponentExample title="含补充信息的图片卡片" rule="children插槽放在原卡片边框内，承载调用方的元信息与操作；不传入时保持原卡片。" usage="Chloe资源库">
+      <ComponentExample title="含补充信息的图片卡片" rule="入口卡片可通过 entryNote 展示一行补充数据。children 插槽用于卡片内部的附加操作。" usage="Chloe公用资产、资源库">
+        <AssetMediaCard title="入口卡片示例" item={imageRecord} revision={1} entry entryNote="被 2 条作品采用" />
         <AssetMediaCard title="资源版本示例" item={imageRecord} revision={1} compact showVersion={false}>
           <p>IMG-DEMO@V001 · 共用资源</p><LinkButton onClick={() => setPreview(imageDetails)}>详情</LinkButton>
         </AssetMediaCard>

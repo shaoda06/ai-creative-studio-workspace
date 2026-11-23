@@ -5,11 +5,12 @@ import type { FileItem, WorkspaceSpace } from './api';
 import { useChloeScope } from './chloeScope';
 import { Result } from './components';
 import { AssetMediaCard } from './components/AssetMediaCard';
+import { adoptionCaption, ChloeAssetAdoptions } from './ChloeAssetAdoptions';
 import { PageCheckStatus } from './components/PageCheckStatus';
 import { ReleaseFilmPlayer } from './components/ReleaseFilms';
 import { formatProductionDuration } from './components/useEpisodeDurations';
 
-export type ReferenceVideoCard = { id: string; name: string; coverUrl: string; videoUrl: string; status: '制作中' | '可用' };
+export type ReferenceVideoCard = { id: string; name: string; coverUrl: string; videoUrl: string; status: '制作中' | '可用'; adoptionCount?: number };
 export type ReferenceVideoDetail = {
   id: string;
   name: string;
@@ -36,6 +37,7 @@ export function ChloeReferenceVideos({ workspaceQuery }: { workspaceQuery: Works
     {data && (data.items.length ? <div className="asset-media-grid">
       {data.items.map(video => <AssetMediaCard key={video.id} title={`${video.id} · ${video.name}`}
         entry formal revision={0} aspectRatio="natural"
+        entryNote={adoptionCaption(video.adoptionCount)}
         to={`${page}?${list}&referenceVideo=${encodeURIComponent(video.id)}`}
         item={{ media: { kind: 'image', key: video.id, url: video.coverUrl, name: `${video.name}的首帧` } }} />)}
     </div> : <p className="muted">暂无参考视频。</p>)}
@@ -63,6 +65,7 @@ export function ChloeReferenceVideoDetail({ query, workspaceQuery }: {
           <div><dt>分辨率</dt><dd>{video.width} × {video.height}</dd></div>
           <div><dt>内容简介</dt><dd>{video.description}</dd></div>
         </dl>
+        <ChloeAssetAdoptions key={video.id} asset={video.id} />
       </section>
       <section className="panel chloe-look-image-column" aria-label="参考视频播放">
         <ReleaseFilmPlayer key={video.media.url} item={video.media} />

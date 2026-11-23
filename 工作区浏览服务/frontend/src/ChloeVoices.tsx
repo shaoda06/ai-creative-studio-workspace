@@ -14,9 +14,10 @@ import { ReferenceMediaCard } from './components/ReferenceMediaCard';
 import { useAudioPreview } from './components/AudioPreviewButton';
 import { LinkButton } from './components/LinkButton';
 import { ChloeAssetRecords } from './ChloeAssetRecords';
+import { adoptionCaption, ChloeAssetAdoptions } from './ChloeAssetAdoptions';
 import type { AssetSection } from './ChloeAssetRecords';
 
-export interface VoiceCard { id: string; name: string; description: string; models: string[]; type: string; media: FileItem | null; reference: {resource: string; version: string; duration: number | null} | null }
+export interface VoiceCard { id: string; name: string; description: string; models: string[]; type: string; media: FileItem | null; reference: {resource: string; version: string; duration: number | null} | null; adoptionCount?: number }
 export interface VoiceVersion { purpose: string; resource: string; version: string; adopted: boolean; media: FileItem; duration: number | null; sourceHtml: string; execution: string }
 export interface VoiceDetail { id: string; name: string; description: string; type: string; voiceReference: boolean; source: string; tags: string; models: {id: string; name: string}[]; versions: VoiceVersion[]; sections: AssetSection[] }
 
@@ -52,7 +53,8 @@ export function ChloeVoices({ workspaceQuery }: { workspaceQuery: UseQueryResult
       const name = `${item.id} · ${item.name}`;
       const duration = item.reference ? formatAudioDuration(item.reference.duration) : '暂无试听音频';
       return <ReferenceMediaCard key={item.id} audio item={{kind:'reference',name,media:item.media ? {...item.media,name} : undefined}}
-        metadata={<><span>{duration}</span><VoiceTypeBadge type={item.type} /></>}
+        metadata={<><span>{duration}</span><VoiceTypeBadge type={item.type} />{item.adoptionCount !== undefined &&
+          <span className="muted">{adoptionCaption(item.adoptionCount)}</span>}</>}
         playing={audio.playingId===item.id} progress={audio.currentId===item.id ? audio.progress : 0}
         onPlay={()=>audio.toggle(item.id,item.media!.url!)} onSelect={()=>navigate(`${page}?${list}&voice=${encodeURIComponent(item.id)}`)} />;
     })}</div> : <p className="muted">暂无声音资料。</p>)}
@@ -105,7 +107,10 @@ export function ChloeVoiceDetail({query,workspaceQuery}: {query: UseQueryResult<
   return <PreviewContext.Provider value={setPreview}>
     <PageCheckStatus queries={[workspaceQuery,query]} />
     <Result loading={query.isPending} error={query.error} retry={query.refetch} retrying={query.isFetching} />
-    {query.data && <ChloeVoiceContent data={query.data} spaceId={spaceId!} onOpen={setPreview} active={!preview} />}
+    {query.data && <>
+      <ChloeVoiceContent data={query.data} spaceId={spaceId!} onOpen={setPreview} active={!preview} />
+      <ChloeAssetAdoptions asset={query.data.id} />
+    </>}
     {preview && <Preview project="" item={preview} baseUrl={`${api}/shared-voices/${encodeURIComponent(query.data!.id)}`} revision={0} close={()=>setPreview(null)} />}
   </PreviewContext.Provider>;
 }

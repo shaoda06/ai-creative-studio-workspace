@@ -17,7 +17,7 @@ export function commonMediaAspect(width: number, height: number) {
   return width >= height ? `${w}:${h}` : `${h}:${w}`;
 }
 
-export function AssetMediaCard({ title, item, revision, formal = false, compact = false, entry = false, hideTitle = false, previewLayout, fullscreenPreview = false, showPreviewCaption = true, showFileActions = true, showVersion = true, showAspectRatio = false, aspectRatio, to, badge, titleActions, onDetails, selection, children }: { title: string; item: RecordData; revision: number; formal?: boolean; compact?: boolean; entry?: boolean; hideTitle?: boolean; previewLayout?: 'fixed' | 'fill'; fullscreenPreview?: boolean; showPreviewCaption?: boolean; showFileActions?: boolean; showVersion?: boolean; showAspectRatio?: boolean; aspectRatio?: number | 'natural'; to?: string; badge?: { label: string; tone: 'blue' | 'green' }; titleActions?: ReactNode; onDetails?: () => void; selection?: { selected: boolean; onSelect: () => void; disabled?: boolean }; children?: ReactNode }) {
+export function AssetMediaCard({ title, item, revision, formal = false, compact = false, entry = false, entryNote, hideTitle = false, previewLayout, fullscreenPreview = false, showPreviewCaption = true, showFileActions = true, showVersion = true, showAspectRatio = false, aspectRatio, to, badge, titleActions, onDetails, selection, children }: { title: string; item: RecordData; revision: number; formal?: boolean; compact?: boolean; entry?: boolean; entryNote?: string; hideTitle?: boolean; previewLayout?: 'fixed' | 'fill'; fullscreenPreview?: boolean; showPreviewCaption?: boolean; showFileActions?: boolean; showVersion?: boolean; showAspectRatio?: boolean; aspectRatio?: number | 'natural'; to?: string; badge?: { label: string; tone: 'blue' | 'green' }; titleActions?: ReactNode; onDetails?: () => void; selection?: { selected: boolean; onSelect: () => void; disabled?: boolean }; children?: ReactNode }) {
   const preview = useContext(PreviewContext);
   const badgeId = useId();
   const [dimensions, setDimensions] = useState<[number, number]>();
@@ -78,6 +78,7 @@ export function AssetMediaCard({ title, item, revision, formal = false, compact 
       </>}
       </>}
     </div>
+    {entry && entryNote && <p className="asset-media-field muted">{entryNote}</p>}
     {children && (linkedActions ? <div className="asset-media-card-linked-content">{children}</div> : children)}
   </>;
   if (linked && !linkedActions) return <Link className={`${className} asset-media-card-link`} to={to!} aria-label={title} aria-describedby={badge ? badgeId : undefined}>{content}</Link>;

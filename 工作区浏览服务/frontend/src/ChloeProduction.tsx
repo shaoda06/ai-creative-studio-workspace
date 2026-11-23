@@ -13,6 +13,7 @@ import { ProductionAccessContext } from './components/ProductionAccess';
 import { Breadcrumbs, BreadcrumbActionsContext, BreadcrumbSelectorContext } from './components/Breadcrumbs';
 import { PageCheckStatus } from './components/PageCheckStatus';
 import { TaskApiContext } from './components/TaskApiContext';
+import { ChloeAssetAdoptions } from './ChloeAssetAdoptions';
 
 const listSearch = {
   ...chloeVideoSearchField,
@@ -40,6 +41,7 @@ export function ChloeProduction({ title, baseUrl, selected, onSelect }: {
     <PageCheckStatus queries={[list]} />
     <section className="panel">
     <Result page loading={list.isPending} error={list.error} retry={list.refetch} retrying={list.isFetching} />
+    {selected && videos?.some(item => item.name === selected) && <ChloeAssetAdoptions key={selected} work={selected} />}
     <TaskApiContext value={taskApi}>
       {videos && <ProductionWorkbench showHeadingDownloads={false} inlineListHeading workStatusLabels={chloeVideoStatuses} listSearch={listSearch} project={selected || baseUrl} items={videos} selected={selected} onSelect={onSelect} revision={0}
         statistics={{ total: videos.length, completed: 0, notStarted: 0, running: 0 }} />}
