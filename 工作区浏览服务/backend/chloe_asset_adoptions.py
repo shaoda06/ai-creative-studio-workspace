@@ -2,7 +2,6 @@
 
 from collections import defaultdict
 from functools import cache, lru_cache
-import json
 import logging
 import os
 from pathlib import Path
@@ -16,6 +15,7 @@ from backend.chloe_read_cache import stamp
 from backend.services.read_views import view_response, views
 from chloe_documents import LINK, MEDIA, MISSING, owner_for, parse, records
 from chloe_init import ASSETS
+import execution_records as recordio
 import project_resources as resources
 
 router = APIRouter(prefix='/asset-adoptions')
@@ -41,7 +41,7 @@ def work_documents(root):
             yield path
 
 
-@lru_cache(maxsize=512)
+@lru_cache(maxsize=2048)
 def read_doc(root, path, revision):
     return parse(resources.local(root, path).read_text('utf-8-sig'))
 
@@ -55,13 +55,14 @@ def evidence_files(path, execution):
     number = execution['执行编号']
     if not re.fullmatch(r'E\d{3,}', number):
         return ()
-    archive = path.parent/'执行记录'/number/'执行档案.json'
+    directory = path.parent/'执行记录'/number
+    files = (directory/recordio.ARCHIVE, directory/'资源关联.json')
     parameter = LINK.fullmatch(execution['参数记录'])
     if parameter:
         candidate = Path(os.path.normpath(path.parent/parameter[2].replace('\\', '/')))
-        if candidate.suffix == '.json' and candidate.is_relative_to(archive.parent):
-            return archive, candidate
-    return (archive,)
+        if candidate.suffix == '.json' and candidate.is_relative_to(directory):
+            return (*files, candidate)
+    return files
 
 
 @lru_cache(maxsize=512)
@@ -73,7 +74,9 @@ def evidence_paths(root, record, revision):
         if number not in explicit:
             paths.extend(evidence_files(record, execution))
         elif execution['执行类型'] == '视频处理':
-            paths.extend(evidence_files(record, execution)[1:])
+            files = evidence_files(record, execution)
+            if len(files) == 3:
+                paths.extend((files[0], files[2]))
     return paths
 
 
@@ -113,15 +116,18 @@ def build(root):
             if entry['parent']:
                 parents[key] = (owner, entry['parent']['resource_id'], entry['parent']['version'])
 
+    @cache
+    def document_owner(path):
+        return owner_for(root, path)
+
+    @cache
     def reference(path, value):
         match = MEDIA.fullmatch(value)
         if not match:
             return None
         scope, resource_id, version, href = match.groups()
-        owner = owner_for(root, path)
-        if scope == '共用':
-            owner = common
-        elif owner == common:
+        owner = common if scope == '共用' else document_owner(path)
+        if scope == '本视频' and owner == common:
             return None
         key = owner, resource_id, version
         target = version_files.get(key)
@@ -217,7 +223,9 @@ def build(root):
         matches = defaultdict(set)
         for row in records(doc, '当前采用'):
             # Director sheets are planning material, even when a page is approved.
-            if row['用途'].startswith('导演表') or row['采用依据'] in MISSING:
+            if row['用途'].startswith('导演表') or any(
+                row[field] in MISSING for field in ('采用依据', '采用时间')
+            ):
                 continue
             starting = reference(path, row['资源引用'])
             if starting is None:
@@ -248,6 +256,18 @@ def build(root):
     return by_work, by_asset
 
 
+def optional_evidence(owner, path):
+    path = resources.local(owner, path)
+    if not path.is_file():
+        resources.local(owner, path.parent/recordio.ARCHIVE)
+    try:
+        return recordio.read(path)
+    except FileNotFoundError:
+        return None
+    except TypeError as error:
+        raise ValueError(f'执行凭据格式错误：{path.name}') from error
+
+
 def recorded_inputs(path, execution, output, by_path, common, explicit):
     processing = execution['执行类型'] == '视频处理'
     if explicit is not None and not processing:
@@ -255,7 +275,7 @@ def recorded_inputs(path, execution, output, by_path, common, explicit):
     files = evidence_files(path, execution)
     if not files:
         return explicit or set()
-    archive, *parameters = files
+    _, association_file, *parameters = files
     owner = path.parent
 
     def linked(value, base=owner, *, scope=owner):
@@ -264,46 +284,54 @@ def recorded_inputs(path, execution, output, by_path, common, explicit):
         key = by_path.get(Path(os.path.normpath(base/value.replace('\\', '/'))))
         return key if key is not None and key[0] == scope else None
 
+    def receipt_reference(value, base=owner, *, scope=owner, path_field='path'):
+        if not isinstance(value, dict):
+            return linked(value, base, scope=scope)
+        key = linked(value.get(path_field), base, scope=scope)
+        if key is None:
+            return None
+        label = ('共用' if scope == common else '本视频') + ':' + '@'.join(key[1:])
+        return key if value.get('ref', label) == label else None
+
     result = set(explicit or ())
-    if explicit is None and archive.is_file():
-        association = json.loads(resources.local(owner, archive).read_text('utf-8-sig')).get('records', {}).get('资源关联.json')
-        if association and any(
-            linked(row['file']) == output and (row['resource_id'], row['version']) == output[1:]
-            for row in association['outputs']
-        ):
-            for row in association['inputs']:
-                filename = row['file']
-                base = common if filename.startswith('@shared/') else owner
-                resource = linked(filename.removeprefix('@shared/'), base, scope=base)
-                if resource and resource[1:] == (row['resource_id'], row['version']):
-                    result.add((resource, False))
+    if explicit is None:
+        association = optional_evidence(owner, association_file)
+        if association is not None:
+            if not isinstance(association, dict) or any(
+                not isinstance(association[field], list)
+                or any(not isinstance(row, dict) or not isinstance(row['file'], str) for row in association[field])
+                for field in ('inputs', 'outputs')
+            ):
+                raise ValueError('资源关联凭据须包含输入和输出条目')
+            if any(linked(row['file']) == output and (row['resource_id'], row['version']) == output[1:]
+                   for row in association['outputs']):
+                for row in association['inputs']:
+                    filename = row['file']
+                    base = common if filename.startswith('@shared/') else owner
+                    resource = linked(filename.removeprefix('@shared/'), base, scope=base)
+                    if resource and resource[1:] == (row['resource_id'], row['version']):
+                        result.add((resource, False))
 
     # Older manual editing receipts record the actual base and replacement
     # track in the parameter file. Use them only for its stated output.
     if not processing or not parameters:
         return result
-    parameter = parameters[0]
-    if not parameter.is_file():
-        return result
-    report = json.loads(resources.local(owner, parameter).read_text('utf-8-sig'))
+    report = optional_evidence(owner, parameters[0])
     if not isinstance(report, dict):
         return result
     stated = report.get('output')
     audio = report.get('audio')
     audio = audio if isinstance(audio, dict) else {}
-    source_audio = report.get('source_audio')
-    track = linked(source_audio.get('path')) if isinstance(source_audio, dict) else None
+    track = receipt_reference(report.get('source_audio'))
     if track is None:
-        track = linked(audio.get('source_path'), common.parent, scope=common)
-    audio_output = audio.get('output')
-    if isinstance(audio_output, dict) and linked(audio_output.get('path')) == output:
+        track = receipt_reference(audio, common.parent, scope=common, path_field='source_path')
+    if receipt_reference(audio.get('output')) == output:
         if track is not None:
             result.add((track, False))
         return result
-    if not isinstance(stated, dict) or linked(stated.get('path')) != output:
+    if receipt_reference(stated) != output:
         return result
-    video = report.get('source_video')
-    video = linked(video.get('path') if isinstance(video, dict) else video)
+    video = receipt_reference(report.get('source_video'))
     picture_only = audio.get('original_video_audio') is False
     if explicit is None and not result:
         return {(ref, picture) for ref, picture in ((video, picture_only), (track, False)) if ref is not None}

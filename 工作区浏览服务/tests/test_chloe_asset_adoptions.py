@@ -60,8 +60,9 @@ class AssetAdoptionTests(unittest.TestCase):
 
     def adopt(self, work, *resources):
         path = work/'README.md'
-        document(path, table('当前采用', ['用途', '资源引用', '采用依据'],
-                             [(purpose, self.reference(path, resource), '采用证据') for purpose, resource in resources]))
+        document(path, table('当前采用', ['用途', '资源引用', '采用依据', '采用时间'],
+                             [(purpose, self.reference(path, resource), '采用证据', '2026-11-23T19:00:00+08:00')
+                              for purpose, resource in resources]))
 
     def indexes(self):
         for owner, entries in self.files.items():
@@ -107,6 +108,10 @@ class AssetAdoptionTests(unittest.TestCase):
         self.assertNotEqual(revision, new_revision)
         self.assertEqual({row['id'] for row in updated[work.name]}, {'H002', 'L001'})
         self.assertEqual(len(assets['O001']), 1)
+        readme = work/'README.md'
+        readme.write_text(readme.read_text('utf-8').replace('2026-11-23T19:00:00+08:00', '待确定'), 'utf-8')
+        (unconfirmed, _), _ = adoption_view(self.root)
+        self.assertEqual(unconfirmed[work.name], [])
 
     def test_exact_output_recovers_saved_execution_inputs(self):
         work = self.root/'projects/V001-测试'
@@ -143,6 +148,20 @@ class AssetAdoptionTests(unittest.TestCase):
         self.assertNotEqual(wrong_revision, fixed_revision)
         self.assertEqual(set(assets), {'O001'})
 
+        archive.unlink()
+        association_file = archive.with_name('资源关联.json')
+        association_file.write_text(json.dumps(association), 'utf-8')
+        (_, assets), standalone_revision = adoption_view(self.root)
+        self.assertNotEqual(standalone_revision, fixed_revision)
+        self.assertEqual(set(assets), {'O001'})
+        association_file.write_text('[]', 'utf-8')
+        with self.assertRaisesRegex(ValueError, '资源关联凭据'):
+            adoption_view(self.root)
+        association_file.unlink()
+        archive.write_text('{"records":null}', 'utf-8')
+        with self.assertRaisesRegex(ValueError, '执行凭据格式错误'):
+            adoption_view(self.root)
+
     def test_replacing_audio_checks_the_exact_base_even_with_markdown_inputs(self):
         work = self.root/'projects/V001-测试'
         clothing = self.resource(self.common, 'IMG-shirt')
@@ -163,16 +182,22 @@ class AssetAdoptionTests(unittest.TestCase):
         parameter = work/'执行记录/E002/配乐.json'
         parameter.parent.mkdir(parents=True)
         receipt = {
-            'output': {'path': output[3].relative_to(work).as_posix()},
+            'output': {'path': output[3].relative_to(work).as_posix(), 'ref': f'本视频:{output[1]}@V009'},
             'source_video': video[3].relative_to(work).as_posix(),
             'audio': {'original_video_audio': False},
         }
-        parameter.write_text(json.dumps(receipt), 'utf-8')
+        archive = parameter.with_name('执行档案.json')
+        archive.write_text(json.dumps({'records': {parameter.name: receipt}}), 'utf-8')
+        (_, assets), _ = adoption_view(self.root)
+        self.assertEqual(set(assets), {'A001', 'A002', 'O001'})
+
+        receipt['output']['ref'] = f'本视频:{output[1]}@{output[2]}'
+        archive.write_text(json.dumps({'records': {parameter.name: receipt}}), 'utf-8')
         (_, assets), _ = adoption_view(self.root)
         self.assertEqual(set(assets), {'A002', 'O001'})
 
         receipt['audio']['original_video_audio'] = True
-        parameter.write_text(json.dumps(receipt), 'utf-8')
+        archive.write_text(json.dumps({'records': {parameter.name: receipt}}), 'utf-8')
         (_, assets), _ = adoption_view(self.root)
         self.assertEqual(set(assets), {'A001', 'A002', 'O001'})
 
