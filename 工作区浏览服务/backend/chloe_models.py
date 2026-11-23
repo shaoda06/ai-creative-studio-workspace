@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 
 from backend.chloe_asset_pages import AssetPage, AssetRow, respond_asset_page
-from backend.chloe_asset_adoptions import adoption_view
+from backend.chloe_asset_adoptions import adoption_counts
 from backend.chloe_overview import fields
 from backend.chloe_thumbnails import IMAGE_EXTENSIONS, thumbnail_response, thumbnail_url
 from backend.parsers import documents
@@ -448,10 +448,12 @@ def detail(identity: str, request: Request, view: Literal['base', 'images', 'loo
                                     lambda: model_detail(space.root, identity, space.api, view, look, history),
                                     source_snapshot=lambda: model_sources(space.root, identity, view, look, catalog=look_list))
         if look_list and data['looks']:
-            (_, by_asset), adoption_revision = adoption_view(space.root)
-            revision += adoption_revision
-            data = {**data, 'looks': [{**item, 'adoptionCount': len(by_asset.get(item['id'], ()))}
-                                      for item in data['looks']]}
+            adoptions = adoption_counts(space.root)
+            if adoptions is not None:
+                counts, adoption_revision = adoptions
+                revision += adoption_revision
+                data = {**data, 'looks': [{**item, 'adoptionCount': counts.get(item['id'], 0)}
+                                          for item in data['looks']]}
         return view_response(request, revision, lambda: data)
     except FileNotFoundError as error:
         raise HTTPException(404, str(error)) from error

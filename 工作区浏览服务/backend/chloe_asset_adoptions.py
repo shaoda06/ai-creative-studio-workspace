@@ -1,8 +1,9 @@
 """Project Chloe's current adopted outputs back to exact shared asset inputs."""
 
 from collections import defaultdict
-from functools import lru_cache
+from functools import cache, lru_cache
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -18,6 +19,8 @@ from chloe_init import ASSETS
 import project_resources as resources
 
 router = APIRouter(prefix='/asset-adoptions')
+logger = logging.getLogger(__name__)
+READ_ERRORS = (ValueError, OSError, KeyError)
 ASSET_PAGES = {
     '模特': ('models', 'model'), '发型': ('hair', 'hair'), '服装': ('clothing', 'clothing'),
     '配饰': ('accessories', 'accessory'), '场景': ('scenes', 'scene'),
@@ -61,6 +64,19 @@ def evidence_files(path, execution):
     return (archive,)
 
 
+@lru_cache(maxsize=512)
+def evidence_paths(root, record, revision):
+    doc = read_doc(root, record, revision)
+    explicit = {row['执行编号'] for row in records(doc, '输入记录')}
+    paths = []
+    for number, execution in completed_executions(doc).items():
+        if number not in explicit:
+            paths.extend(evidence_files(record, execution))
+        elif execution['执行类型'] == '视频处理':
+            paths.extend(evidence_files(record, execution)[1:])
+    return paths
+
+
 def sources(root):
     paths = [path for _, path in asset_documents(root)]
     owners = [root/'综合资料']
@@ -69,11 +85,7 @@ def sources(root):
         record = readme.with_name('制作记录.md')
         paths.extend((readme, record))
         if (revision := stamp(record)) is not None:
-            doc = read_doc(root, record, revision)
-            explicit = {row['执行编号'] for row in records(doc, '输入记录')}
-            for number, execution in completed_executions(doc).items():
-                if number not in explicit:
-                    paths.extend(evidence_files(record, execution))
+            paths.extend(evidence_paths(root, record, revision))
     return {path: stamp(path) for path in (*paths, *map(resources.index_path, owners))}
 
 
@@ -106,7 +118,11 @@ def build(root):
         if not match:
             return None
         scope, resource_id, version, href = match.groups()
-        owner = common if scope == '共用' else owner_for(root, path)
+        owner = owner_for(root, path)
+        if scope == '共用':
+            owner = common
+        elif owner == common:
+            return None
         key = owner, resource_id, version
         target = version_files.get(key)
         linked = Path(os.path.normpath(path.parent/href.replace('\\', '/')))
@@ -117,6 +133,7 @@ def build(root):
     # An execution's actual inputs explain its exact outputs. The upstream
     # execution field alone can also describe a rejected draft or a comparison.
     inputs_by_output = defaultdict(set)
+    work_outputs = defaultdict(list)
 
     def trace_document(path, doc, *, archived_inputs=False):
         executions = completed_executions(doc)
@@ -133,9 +150,10 @@ def build(root):
             if not output or number not in executions:
                 continue
             dependencies = inputs[number]
-            if archived_inputs and number not in explicit:
-                dependencies = recorded_inputs(path, executions[number], output, version_files, by_path, common)
-            inputs_by_output[output].update(dependencies)
+            if not archived_inputs:
+                inputs_by_output[output].update(dependencies)
+            elif output[0] == path.parent:
+                work_outputs[output].append((path, executions[number], dependencies if number in explicit else None))
 
     declared, produced = defaultdict(set), defaultdict(set)
     assets = {}
@@ -177,13 +195,25 @@ def build(root):
         if len(claims) == 1:
             ownership[key] = next(iter(claims))
 
+    for path in work_docs:
+        record = path.with_name('制作记录.md')
+        if (revision := stamp(record)) is not None:
+            trace_document(record, read_doc(root, record, revision), archived_inputs=True)
+
+    @cache
+    def dependencies_of(key):
+        dependencies = set(inputs_by_output.get(key, ()))
+        for path, execution, explicit in work_outputs.get(key, ()):
+            dependencies.update(recorded_inputs(path, execution, key, by_path, common, explicit))
+        parent = parents.get(key)
+        if parent is not None and all(dependency != parent for dependency, _ in dependencies):
+            dependencies.add((parent, False))
+        return dependencies
+
     by_work, by_asset = {}, defaultdict(list)
     for path in reversed(work_docs):
         doc = read_doc(root, path, stamp(path))
         work = path.parent.name
-        record = path.with_name('制作记录.md')
-        if record.is_file():
-            trace_document(record, read_doc(root, record, stamp(record)), archived_inputs=True)
         matches = defaultdict(set)
         for row in records(doc, '当前采用'):
             # Director sheets are planning material, even when a page is approved.
@@ -207,10 +237,7 @@ def build(root):
                     # An asset's older versions can explain its current one;
                     # a cycle between different owners cannot explain a new use.
                     continue
-                dependencies = inputs_by_output.get(key, set())
-                if key in parents:
-                    dependencies = dependencies | {(parents[key], False)}
-                pending.extend((dependency, via, picture_only or picture) for dependency, picture in dependencies)
+                pending.extend((dependency, via, picture_only or picture) for dependency, picture in dependencies_of(key))
         result = []
         for asset, matches_for_asset in sorted(matches.items()):
             evidence = [{'version': version, 'via': list(via), 'purpose': purpose}
@@ -221,59 +248,87 @@ def build(root):
     return by_work, by_asset
 
 
-def recorded_inputs(path, execution, output, version_files, by_path, common):
+def recorded_inputs(path, execution, output, by_path, common, explicit):
+    processing = execution['执行类型'] == '视频处理'
+    if explicit is not None and not processing:
+        return explicit
     files = evidence_files(path, execution)
     if not files:
-        return set()
+        return explicit or set()
     archive, *parameters = files
     owner = path.parent
-    archive = resources.local(owner, archive)
 
-    def linked(value, base=owner):
+    def linked(value, base=owner, *, scope=owner):
         if not isinstance(value, str):
             return None
-        return by_path.get(Path(os.path.normpath(base/value.replace('\\', '/'))))
+        key = by_path.get(Path(os.path.normpath(base/value.replace('\\', '/'))))
+        return key if key is not None and key[0] == scope else None
 
-    if archive.is_file():
-        association = json.loads(archive.read_text('utf-8-sig'))['records'].get('资源关联.json')
-        if association and any(linked(row['file']) == output for row in association['outputs']):
-            result = set()
+    result = set(explicit or ())
+    if explicit is None and archive.is_file():
+        association = json.loads(resources.local(owner, archive).read_text('utf-8-sig')).get('records', {}).get('资源关联.json')
+        if association and any(
+            linked(row['file']) == output and (row['resource_id'], row['version']) == output[1:]
+            for row in association['outputs']
+        ):
             for row in association['inputs']:
                 filename = row['file']
                 base = common if filename.startswith('@shared/') else owner
-                resource = linked(filename.removeprefix('@shared/'), base)
+                resource = linked(filename.removeprefix('@shared/'), base, scope=base)
                 if resource and resource[1:] == (row['resource_id'], row['version']):
                     result.add((resource, False))
-            if result:
-                return result
 
     # Older manual editing receipts record the actual base and replacement
     # track in the parameter file. Use them only for its stated output.
-    if execution['执行类型'] != '视频处理' or not parameters:
-        return set()
-    parameter = resources.local(owner, parameters[0])
+    if not processing or not parameters:
+        return result
+    parameter = parameters[0]
     if not parameter.is_file():
-        return set()
-    report = json.loads(parameter.read_text('utf-8-sig'))
+        return result
+    report = json.loads(resources.local(owner, parameter).read_text('utf-8-sig'))
+    if not isinstance(report, dict):
+        return result
     stated = report.get('output')
-    if not isinstance(stated, dict) or linked(stated.get('path')) != output:
-        return set()
     audio = report.get('audio')
     audio = audio if isinstance(audio, dict) else {}
-    video = report.get('source_video')
     source_audio = report.get('source_audio')
-    video = linked(video.get('path') if isinstance(video, dict) else video)
     track = linked(source_audio.get('path')) if isinstance(source_audio, dict) else None
     if track is None:
-        track = linked(audio.get('source_path'), common.parent)
-    return {(ref, picture) for ref, picture in (
-        (video, track is not None and audio.get('original_video_audio') is False), (track, False)
-    ) if ref in version_files}
+        track = linked(audio.get('source_path'), common.parent, scope=common)
+    audio_output = audio.get('output')
+    if isinstance(audio_output, dict) and linked(audio_output.get('path')) == output:
+        if track is not None:
+            result.add((track, False))
+        return result
+    if not isinstance(stated, dict) or linked(stated.get('path')) != output:
+        return result
+    video = report.get('source_video')
+    video = linked(video.get('path') if isinstance(video, dict) else video)
+    picture_only = audio.get('original_video_audio') is False
+    if explicit is None and not result:
+        return {(ref, picture) for ref, picture in ((video, picture_only), (track, False)) if ref is not None}
+    if video is not None and picture_only:
+        result.discard((video, False))
+        result.add((video, True))
+        if track is not None:
+            result.add((track, False))
+    return result
 
 
 def adoption_view(root):
     return views.read(('chloe-asset-adoptions', root), [], lambda: build(root),
                       source_snapshot=lambda: sources(root))
+
+
+def adoption_counts(root):
+    try:
+        (_, by_asset), revision = adoption_view(root)
+    except READ_ERRORS as error:
+        # The adoption detail exposes the error. Keep browsing independent of
+        # an unreadable production record, and leave the affected count unset.
+        logger.warning('Chloe formal adoption counts unavailable: %s', error)
+        return None
+    return {asset: len(works) for asset, works in by_asset.items()}, revision
 
 
 @router.get('')
@@ -283,7 +338,7 @@ def detail(request: Request, asset: str | None = None, work: str | None = None):
         raise HTTPException(422, '请选择一份公用资产或一个作品')
     try:
         (by_work, by_asset), revision = adoption_view(space.root)
-    except (ValueError, OSError, KeyError) as error:
+    except READ_ERRORS as error:
         raise HTTPException(409, '正式采用资料读取失败：'+str(error)) from error
     if work and work not in by_work:
         raise HTTPException(404, '没有这个作品')

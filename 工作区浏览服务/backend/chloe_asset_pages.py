@@ -5,7 +5,7 @@ from typing import Annotated, Callable
 
 from fastapi import Query, Request
 
-from backend.chloe_asset_adoptions import adoption_view
+from backend.chloe_asset_adoptions import adoption_counts
 from backend.services.read_views import view_response, views
 from project_resources import reuse_read_indexes
 
@@ -55,11 +55,14 @@ def respond_asset_page(request: Request, space, endpoint, options: AssetPage, bu
     rows, revision = views.read((space.api, endpoint, scope), folders, build, source_snapshot=source_snapshot)
     if options.page is None or options.available or options.ids is not None:
         return view_response(request, revision, partial(asset_page, rows, options, categories))
-    (_, by_asset), adoption_revision = adoption_view(space.root)
+    adoptions = adoption_counts(space.root)
+    if adoptions is None:
+        return view_response(request, revision, partial(asset_page, rows, options, categories))
+    counts, adoption_revision = adoptions
 
     def page_with_adoptions():
         page = asset_page(rows, options, categories)
-        page['items'] = [{**card, 'adoptionCount': len(by_asset.get(card['id'], ()))}
+        page['items'] = [{**card, 'adoptionCount': counts.get(card['id'], 0)}
                          for card in page['items']]
         return page
 
