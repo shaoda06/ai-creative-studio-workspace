@@ -338,6 +338,47 @@ def asset_status(path, doc):
             'missing_images': [purpose for purpose in required if purpose not in adopted]}
 
 
+def registration_status(root, path, doc):
+    """Check today's registration requirements without rewriting historical approvals."""
+    state = asset_status(path, doc)
+    if path.name != '模特说明.md':
+        return state
+    missing = '同源校准头肩底图的超分登记'
+    state['missing_images'].append(missing)
+    if len(state['missing_images']) > 1:
+        return state
+
+    full = next(row for row in records(doc, '当前采用') if row['用途'] == '全身三视图原图')
+    source = media_reference(root, path, full['资源引用'])
+    use = f"{state['id']} {source['version']} 现行头肩编辑底图"
+    links = [r['说明文件'] for r in records(doc, '关联资料') if r['用途'] == use]
+    if not links:
+        return state
+    if len(links) != 1 or not (link := LINK.fullmatch(links[0])):
+        raise ValueError('当前全身源版须有唯一的头肩底图登记链接')
+    record = resources.local(path.parent, link[2])
+    base = json.loads(record.read_text('utf-8-sig'))
+    if not base.get('review') or not base.get('verification'):
+        return state  # Older crop-only records are valid previews.
+
+    owner = root / '综合资料'
+    output, = [media_reference(root, path, row['资源引用']) for row in records(doc, '输出记录')
+               if row['执行编号'] == base['execution']]
+    file = root / output['file']
+    meta = json.loads((file.parent / '版本信息.json').read_text('utf-8-sig'))
+    native, _ = approved_head_candidate(root, path, doc, base['approved_file'], base['review'])
+    if (base['source_version'] != f"{source['resource_id']}@{source['version']}"
+            or base['output_version'] != f"{output['resource_id']}@{output['version']}"
+            or file != resources.local(owner, base['actual_result'])
+            or meta['origin'] != 'process' or meta['parent']['file'] != native['file']
+            or resources.local(owner, meta['producer']) != record.parent
+            or any(meta['facts'][axis] != max(8, round(native['facts'][axis]*2/8)*8)
+                   for axis in ('width', 'height'))):
+        raise ValueError('头肩超分登记与现行全身图或实际输出不一致')
+    state['missing_images'].remove(missing)
+    return state
+
+
 def verification_reference(root, path, identity, href):
     filename, _, anchor = href.partition('#')
     target = (path.parent/filename).resolve()
@@ -866,7 +907,7 @@ def main():
         print(json.dumps(result,ensure_ascii=False,indent=2))
         raise SystemExit(1 if result['errors'] else 0)
     if args.action == 'asset-status':
-        assets = [asset_status(entry[0], read_document(root, *entry)) for entry in documents(root)
+        assets = [registration_status(root, entry[0], read_document(root, *entry)) for entry in documents(root)
                   if entry[0].name in REQUIRED_ASSET_IMAGES and (path is None or entry[0].resolve() == path)]
         if path is not None and not assets:
             parser.error('不是已登记的Chloe共用图片资产说明')

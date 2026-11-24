@@ -329,7 +329,7 @@ def register_head_base(project, file, manifest, execution, review, verification)
     owner = project / '综合资料'
     document = resources.local(project, file)
     if document.name != '模特说明.md' or not verification.strip():
-        raise ValueError('须指明模特说明及超分同尺度和纯白背景复核结果')
+        raise ValueError('须指明模特说明及超分同尺度和白底目视复核结果')
     with resources.index_lock(owner):
         body = document.read_text('utf-8')
         rows_out = [row for row in rows(body, '输出记录') if row['执行编号'] == execution]
@@ -387,9 +387,9 @@ def register_available(project, file, basis):
         if entry is None:
             raise ValueError('不是已登记的Chloe共用图片资产说明')
         body = path.read_text('utf-8')
-        state = docs.asset_status(path, docs.read_document(root, *entry, body=body))
+        state = docs.registration_status(root, path, docs.read_document(root, *entry, body=body))
         if state['missing_images']:
-            raise ValueError('资产登记为可用前须采用：'+'、'.join(state['missing_images']))
+            raise ValueError('资产登记为可用前须完成：'+'、'.join(state['missing_images']))
         if state['status'] == '可用':
             return state
         number = max((int(r['记录编号'][1:]) for r in rows(body, '采用变更')), default=0)+1

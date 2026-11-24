@@ -125,6 +125,8 @@ class ResultCompletionTests(unittest.TestCase):
         records.resources.write_json(report_path, report)
         records.finish(self.owner, plan, report, report_path)
         self.assertFalse(model_detail(self.f.root, 'M001', self.f.api)['headShoulderBase'])
+        with self.assertRaisesRegex(ValueError, '同源校准头肩底图'):
+            records.register_available(self.f.root, doc, '隔离批准')
         for _ in range(2):
             records.register_head_base(self.f.root, doc, manifest, 'E002', 'R001', '隔离复核通过')
         detail = model_detail(self.f.root, 'M001', self.f.api)['headShoulderBase']
@@ -134,6 +136,8 @@ class ResultCompletionTests(unittest.TestCase):
         self.assertEqual(detail['media']['originalDimensions'], [3832, 1640])
         self.assertEqual(len(records.rows(doc.read_text(), '关联资料')), 1)
         self.assertEqual(len(records.rows(doc.read_text(), '参考版本')), 2)
+        self.assertEqual(records.register_available(self.f.root, doc, '隔离批准')['status'], '可用')
+        self.assertEqual(records.rows(doc.read_text(), '采用变更')[-1]['依据'], '隔离批准')
         fixtures.add_row(doc, '审阅记录', ['R002', TIME, records.resource(self.owner, doc, output['file']),
                                          '通过', '无', '旧处理版本'])
         plan.update(review='R002')
