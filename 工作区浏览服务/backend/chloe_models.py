@@ -16,7 +16,7 @@ from backend.chloe_overview import fields
 from backend.chloe_thumbnails import IMAGE_EXTENSIONS, thumbnail_response, thumbnail_url
 from backend.parsers import documents
 from backend.services.read_views import view_response
-from chloe_documents import LINK, asset_status, media_reference, records, template
+from chloe_documents import approved_head_candidate, LINK, asset_status, media_reference, records, template
 from backend.chloe_read_cache import read_document, read_catalog_document, asset_sources, document_sources
 from backend.services.read_views import views, ReadViews
 import project_resources as resources
@@ -305,13 +305,24 @@ def head_shoulder_base(root, identity, path, doc, images, base):
     version = f"{ref['resource_id']}@{ref['version']}"
     if (reference_media_kind(ref) != 'image' or not parent
             or output != resources.local(owner, parameters.get('actual_result', ''))
-            or version != parameters.get('output_version')
-            or resources.local(owner, parent['file']) != resources.local(root, source['media']['key'])):
+            or version != parameters.get('output_version')):
         raise ValueError('头肩编辑底图输出或资源来源与裁排记录不一致')
-    facts = json.loads((output.parent / '版本信息.json').read_text('utf-8'))['facts']
+    meta = json.loads((output.parent / '版本信息.json').read_text('utf-8'))
+    ready = bool(parameters.get('review') and parameters.get('verification'))
+    if ready:
+        native, full = approved_head_candidate(root, path, doc, parent['file'], parameters['review'])
+        expected = [max(8, round(native['facts'][axis] * 2 / 8) * 8) for axis in ('width', 'height')]
+        if (meta['origin'] != 'process' or resources.local(owner, meta['producer']) != record.parent
+                or expected != [meta['facts'][axis] for axis in ('width', 'height')]
+                or native['file'] != parameters.get('approved_file')
+                or resources.local(owner, full['file']) != resources.local(root, source['media']['key'])):
+            raise ValueError('头肩超分与审阅原图或全身源版不一致')
+    elif resources.local(owner, parent['file']) != resources.local(root, source['media']['key']):
+        raise ValueError('头肩编辑底图缺少同源超分登记')
+    facts = meta['facts']
     media = linked_media(base, ref['file'], 'image', '头肩编辑底图 · ' + version)
     media['originalDimensions'] = [facts['width'], facts['height']]
-    return {'resource': ref['resource_id'], 'version': ref['version'], 'sourceVersion': source['version'], 'media': media}
+    return {'resource': ref['resource_id'], 'version': ref['version'], 'sourceVersion': source['version'], 'readyForLook': ready, 'media': media}
 
 
 def look_cover(root, base, path, doc, name):

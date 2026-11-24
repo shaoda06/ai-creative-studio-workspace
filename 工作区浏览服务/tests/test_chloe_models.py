@@ -134,6 +134,7 @@ class ChloeModelsTests(unittest.TestCase):
         value = model_detail(self.root, 'M001', self.api)['headShoulderBase']
         self.assertEqual((value['resource'], value['version'], value['sourceVersion']),
                          (head['resource_id'], head['version'], original['version']))
+        self.assertFalse(value['readyForLook'])
         self.assertEqual(value['media']['originalDimensions'], [1540, 660])
         self.assertEqual(model_file(self.root, 'M001', value['media']['key']), Path(head['absolute_file']))
 

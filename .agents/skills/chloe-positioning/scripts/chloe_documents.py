@@ -138,6 +138,37 @@ def media_reference(root, path, value):
             'file': target.relative_to(root).as_posix()}
 
 
+def approved_head_candidate(root, document, doc, source, review_id):
+    """Resolve the approved native candidate and its crop against the adopted full body."""
+    owner = root / '综合资料'
+    candidate = resources.local(owner, source)
+    meta = json.loads((candidate.parent / '版本信息.json').read_text('utf-8-sig'))
+    facts = meta['facts']
+    if (meta['origin'] != 'generated' or not meta.get('parent')
+            or facts['width'] < 1540 or facts['height'] < 660):
+        raise ValueError('头肩超分须使用尺寸合格的原生校准整图')
+    def file_of(row, field):
+        return root / media_reference(root, document, row[field])['file']
+    review = next((row for row in records(doc, '审阅记录') if row['审阅编号'] == review_id), None)
+    if not review or review['审阅结论'] != '通过' or file_of(review, '对象引用') != candidate:
+        raise ValueError('头肩超分输入须与审阅通过的原生整图一致')
+    full = next((row for row in records(doc, '当前采用') if row['用途'] == '全身三视图原图'), None)
+    crop = resources.local(owner, meta['parent']['file'])
+    crop_meta = json.loads((crop.parent / '版本信息.json').read_text('utf-8-sig'))
+    if (not full or crop_meta['origin'] != 'process' or not crop_meta.get('parent')
+            or resources.local(owner, crop_meta['parent']['file']) != file_of(full, '资源引用')):
+        raise ValueError('校准图的裁排来源与现行全身图不一致')
+    outputs = [row for row in records(doc, '输出记录') if file_of(row, '资源引用') == candidate]
+    portrait = next((row for row in records(doc, '当前采用') if row['用途'] == '正面面部'), None)
+    if len(outputs) != 1 or not portrait:
+        raise ValueError('须有原生校准执行和已采用的正面图')
+    inputs = {file_of(row, '资源引用') for row in records(doc, '输入记录')
+              if row['执行编号'] == outputs[0]['执行编号']}
+    if not {crop, file_of(portrait, '资源引用')}.issubset(inputs):
+        raise ValueError('校准执行输入须包含同源裁排图和已采用正面图')
+    return meta, crop_meta['parent']
+
+
 def value_check(field, value, choices):
     if value in {'-', '—', 'TODO', '同上'} or '{{' in value:
         raise ValueError(field+'含未填写占位或不明确值')

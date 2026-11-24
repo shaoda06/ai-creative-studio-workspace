@@ -23,7 +23,7 @@ export interface AssetDetail {
   sections: {heading: string; html: string; empty: boolean}[];
 }
 export interface ModelDetail extends AssetDetail {
-  headShoulderBase: (Pick<ModelImage, 'resource' | 'version' | 'media'> & {sourceVersion: string}) | null;
+  headShoulderBase: (Pick<ModelImage, 'resource' | 'version' | 'media'> & {sourceVersion: string; readyForLook: boolean}) | null;
   looks: (AssetDetail & {status: ChloeAssetStatus; media: FileItem | null; description: string; clothing: {reference: string; executions: string[]; media: FileItem}[]; adoptionCount?: number})[];
 }
 const tabs = [{value:'info',label:'模特信息'},{value:'images',label:'模特图片'},{value:'looks',label:'造型'}];
@@ -120,8 +120,8 @@ export function ChloeModelDetail({ query, workspaceQuery }: { query: UseQueryRes
         </section>
         <div className="chloe-model-image-stack">
           <section className="panel chloe-model-image-column" aria-label="头肩编辑底图">
-            <h2>头肩编辑底图（21:9）{headBase && <span className="muted"> · 底图 {headBase.version} · 来源 {data.id} {headBase.sourceVersion}</span>}</h2>
-            <div>{imageCard('头肩编辑底图',headBase,21/9,bodyImage ? '当前全身版本待裁排头肩编辑底图' : '基础全身三视图采用后裁排')}</div>
+            <h2>头肩编辑底图（21:9）{headBase && <span className="muted"> · {headBase.readyForLook ? '造型用底图' : '历史底图，仅供对照'} {headBase.version} · 来源 {data.id} {headBase.sourceVersion}</span>}</h2>
+            <div>{imageCard('头肩编辑底图',headBase,21/9,bodyImage ? '当前全身版本待制作造型用头肩底图' : '基础全身三视图采用后裁排')}</div>
           </section>
           <section className="panel chloe-model-image-column" aria-label="基础全身三视图">
             {bodyImages()}

@@ -63,6 +63,84 @@ class ResultCompletionTests(unittest.TestCase):
         self.assertEqual(records.rows(doc.read_text(),'当前采用'),[])
         self.assertTrue(source.exists())
 
+    def test_native_head_review_and_exact_rtx_result_for_look(self):
+        from backend.chloe_models import model_detail
+
+        doc = self.image_execution()
+        source, full = self.image('body')
+        _, portrait = self.image('portrait')
+        for purpose, ref in [('全身三视图原图', full), ('正面面部', portrait)]:
+            label = records.resource(self.owner, doc, ref['file'])
+            fixtures.add_row(doc, '参考版本', [purpose, label, '用户提供', '不适用'])
+            fixtures.add_row(doc, '当前采用', [purpose, label, '隔离采用', TIME])
+        crop = records.resources.register(self.owner, source, key='crop', origin='process', parent=full['file'])
+        for slot, ref in [('1', crop), ('2', portrait)]:
+            fixtures.add_row(doc, '输入记录', ['E001', slot, '不适用', records.resource(self.owner, doc, ref['file'])])
+        body = doc.read_text()
+        doc.write_text(body.replace('| 准备中 | 无 |', '| 准备中 | 待取回 |'))
+        candidate = self.image_plan(doc, 'E001')
+        candidate['outputs'][0].update(slot='1', purpose=records.HEAD_CANDIDATE, source=crop['file'])
+        params = self.asset/'校准参数.json'
+        params.write_text(json.dumps({'business_result': candidate, 'task_id': 'native-test'}))
+        native = Path(self.f.temp.name)/'native.png'
+        Image.new('RGB', (1915, 821), 'white').save(native)
+        result = records.native(self.f.root, params, native)
+        approved = Path(result['images'][0]['file'])
+        approved_key = approved.relative_to(self.owner).as_posix()
+        self.assertEqual(approved.read_bytes(), native.read_bytes())
+        self.assertNotIn('待取回', records.rows(doc.read_text(), '执行记录')[0]['结果说明'])
+        self.assertEqual(len(records.rows(doc.read_text(), '参考版本')), 2)
+        label = records.resource(self.owner, doc, approved)
+        self.image_execution('E002', True)
+        fixtures.add_row(doc, '输入记录', ['E002', '2/image', '不适用', label])
+        plan = self.image_plan(doc, 'E002')
+        plan['review'] = 'R001'
+        plan['outputs'][0].update(slot='3/images/0', purpose=records.HEAD_UPSCALE, source=approved_key)
+        with self.assertRaisesRegex(ValueError, '审阅通过'):
+            records.validate(self.owner, plan, 1)
+        fixtures.add_row(doc, '审阅记录', ['R001', TIME, label, '通过', '无', '隔离批准'])
+        _, workflow, uploads, node = assemble_rtx(approved, prefix='head-base')
+        target = dict(base_file=approved_key, node_id=node, output_key='images', index=0)
+        submitted = SimpleNamespace(task_type='image-upscale', project=str(self.owner), segment_plan=None,
+                                    image_plan={'adapter': 'technical', 'business_result': plan},
+                                    uploads=uploads, outputs=[SimpleNamespace(**target)], workflow=workflow)
+        business_results.validate_image_adoption(submitted)
+        plan['review'] = 'R999'
+        with self.assertRaisesRegex(ValueError, '审阅通过'):
+            business_results.validate_image_adoption(submitted)
+        plan['review'] = 'R001'
+        record = self.asset/'执行记录'/'E002'
+        record.mkdir(parents=True)
+        folder = record.relative_to(self.owner).as_posix()
+        manifest = self.asset/'隔离超分任务.json'
+        task = dict(task_type='image-upscale', record_dir=folder, uploads=uploads,
+                    outputs=[target], image_plan={'business_result': plan})
+        manifest.write_text(json.dumps({'tasks': [task]}))
+        records.resources.write_json(record/'实际请求.json', {'prompt': workflow})
+        out = Path(self.f.temp.name)/'rtx.png'
+        Image.new('RGB', (3832, 1640), 'white').save(out)
+        output = records.resources.register(self.owner, out, key='rtx', origin='process', parent=approved, producer=folder)
+        report = dict(task_id='task-E002', recorded_at=TIME, status='registered', items=[{'path': output['file']}])
+        report_path = record/'结果收尾报告.json'
+        records.resources.write_json(report_path, report)
+        records.finish(self.owner, plan, report, report_path)
+        self.assertFalse(model_detail(self.f.root, 'M001', self.f.api)['headShoulderBase'])
+        for _ in range(2):
+            records.register_head_base(self.f.root, doc, manifest, 'E002', 'R001', '隔离复核通过')
+        detail = model_detail(self.f.root, 'M001', self.f.api)['headShoulderBase']
+        self.assertTrue(detail['readyForLook'])
+        self.assertEqual(detail['resource'], output['resource_id'])
+        self.assertEqual(detail['version'], output['version'])
+        self.assertEqual(detail['media']['originalDimensions'], [3832, 1640])
+        self.assertEqual(len(records.rows(doc.read_text(), '关联资料')), 1)
+        self.assertEqual(len(records.rows(doc.read_text(), '参考版本')), 2)
+        fixtures.add_row(doc, '审阅记录', ['R002', TIME, records.resource(self.owner, doc, output['file']),
+                                         '通过', '无', '旧处理版本'])
+        plan.update(review='R002')
+        plan['outputs'][0]['source'] = output['file']
+        with self.assertRaisesRegex(ValueError, '原生校准整图'):
+            records.validate(self.owner, plan, 1)
+
     def director_brief(self):
         self.f.plan()
         script = self.f.project/'脚本.md'
