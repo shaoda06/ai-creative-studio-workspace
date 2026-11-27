@@ -1,4 +1,6 @@
-"""Render a shared title sticker once and place it on two text-free cover plates.
+"""Reproduce the historical E096 shared-sticker experiment.
+
+The current series workflow uses independently typeset portrait and landscape layouts.
 
 Usage: cover_pair.py style.json portrait.png landscape.png output
 Final: append --scale 2 --title-master path/to/approved-title.png
