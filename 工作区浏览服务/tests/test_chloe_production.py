@@ -177,6 +177,41 @@ class ChloeProductionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,message):
                 state(self.project)
 
+    def test_edit_cuts_seek_and_keep_notes_in_the_edit_round(self):
+        self.plan()
+        self.candidate('P001', 'E001')
+        self.candidate('P002', 'E002')
+        source = self.round(1, [('P001', 'E001'), ('P002', 'E002')])
+        video, reference, _ = self.resource(key='edit')
+        metadata = video.parent/'版本信息.json'
+        version = json.loads(metadata.read_text('utf-8'))
+        version['facts']['duration_seconds'] = 5
+        metadata.write_text(json.dumps(version), encoding='utf-8')
+        params = self.project/'剪辑参数.json'
+        params.write_text(json.dumps({'fps': 24, 'frames': 120, 'cuts': [30, 72]}))
+        add_row(self.record, '执行记录', ['E003','视频处理','E001','FFmpeg','不适用',
+                '[剪辑](<剪辑参数.json>)','隔离授权','未取得','未取得','未取得','已完成','送审'])
+        add_row(self.record, '输出记录', ['E003', '整片', reference])
+        edit = {'number': 2, 'base_round': 1, 'created_at': source['created_at'], 'note': '剪辑送审',
+                'postproduction': {'kind': '剪辑', 'execution': 'E003', 'slot': '整片'}}
+        self.rounds([source, edit])
+        view = browser.detail(self.projects,self.project.name,self.api,'V001')['sceneRounds']['whole'][1]
+        intervals = view['songssx']['segments']
+        self.assertEqual([(s['start'],s['end']) for s in intervals], [(0,1.25),(1.25,3),(3,5)])
+        self.assertEqual([s['id'] for s in intervals], [s['id'] for s in view['segments']])
+        note = NoteChange(segment='P002',stage='后处理',run='R002',roundNumber=2,text='接点提前',
+                          expectedText='',fileRevision=view['songssx']['video']['fileRevision'])
+        changes = ExportChanges(notes=[note], rounds=[])
+        identities = {(2,'P002','后处理','R002')}
+        browser.validate_notes(self.project,'V001',identities,changes)
+        store = ProjectReviewNotes()
+        store.save(browser.notes_path(self.project),changes)
+        self.assertEqual(store.read(browser.notes_path(self.project)).notes[note.key()].text, '接点提前')
+        check(self.project)
+        note.roundNumber = 1
+        with self.assertRaises(ValueError):
+            browser.validate_notes(self.project,'V001',identities,changes)
+
     def published_record(self):
         (self.project/'成片/隔离成片.webm').write_bytes((Path(__file__).parents[1]/'frontend/public/component-samples/video.webm').read_bytes())
         add_row(self.project/'README.md','发布记录',['P001','[成片](<成片/隔离成片.webm>)','不适用','不适用','隔离发布文案','无','不适用','不适用',

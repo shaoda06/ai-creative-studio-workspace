@@ -2,6 +2,7 @@
 import argparse
 from datetime import datetime
 import json
+from math import isfinite
 from pathlib import Path
 import re
 import sys
@@ -119,6 +120,33 @@ def review_outputs(project, root, item):
             raise ValueError('审阅附加输出须为 label 和准确 resource 引用')
 
 
+def edit_intervals(project, record, duration):
+    """Read frame boundaries on the exported edit, never timings from a generation plan."""
+    if record['参数记录'] in MISSING:
+        return []
+    path = link_path(project, record['参数记录'])
+    if path.suffix.lower() != '.json' or not path.is_file():
+        return []
+    params = json.loads(path.read_text('utf-8-sig'))
+    if not isinstance(params, dict) or 'cuts' not in params:
+        return []
+    fps = params.get('fps', params.get('frame_rate'))
+    frames = params.get('frames', params.get('total_frames'))
+    cuts = params['cuts']
+    if type(frames) is not int or type(fps) not in (int, float) or not isinstance(cuts, list):
+        return []
+    starts = [0]
+    for cut in cuts:
+        frame = cut.get('timeline_frame', cut.get('frame')) if isinstance(cut, dict) else cut
+        if type(frame) is not int or not starts[-1] < frame < frames:
+            return []
+        starts.append(frame)
+    if not isfinite(fps) or fps <= 0 or frames <= 0 or abs(frames - duration * fps) > 1:
+        return []
+    return [{'id': f'P{n:03d}', 'start': start / fps, 'end': end / fps}
+            for n, (start, end) in enumerate(zip(starts, starts[1:] + [frames]), 1)]
+
+
 def postproduction_round(project, root, item, rounds, executions, outputs):
     field = item['postproduction']
     if set(item)-{'review_outputs'} != {'number', 'created_at', 'note', 'base_round', 'postproduction'}:
@@ -145,7 +173,8 @@ def postproduction_round(project, root, item, rounds, executions, outputs):
     duration = video_version(root, reference)['facts']['duration_seconds']
     value = {'id': WHOLE_REVIEW_SEGMENT, 'stage': '后处理', 'run': f"R{item['number']:03d}",
              'execution': execution, 'slot': slot, 'ref': reference, 'record': record, 'duration': duration}
-    return {**item, 'values': [value], 'scene_source': None}
+    cuts = edit_intervals(project, record, duration) if field['kind'] == '剪辑' else []
+    return {**item, 'values': [value], 'scene_source': None, 'edit_intervals': cuts}
 
 
 def state(project):
@@ -369,6 +398,14 @@ def check_handoffs(value):
     return packages
 
 
+def review_segment_keys(row):
+    keys = {(v['id'], v['stage'], v['run']) for v in row['values']}
+    if row.get('edit_intervals'):
+        whole = row['values'][0]
+        keys.update((cut['id'], whole['stage'], whole['run']) for cut in row['edit_intervals'])
+    return keys
+
+
 def check(project):
     value = state(project)
     check_handoffs(value)
@@ -385,7 +422,7 @@ def check(project):
     from backend.services.review_notes import ProjectReviewNotes
     notes=ProjectReviewNotes().read(value['project']/'视频修改意见.json')
     identities={(v['id'],v['stage'],v['run']) for v in value['candidates'].values()}
-    rounds={n:{(v['id'],v['stage'],v['run']) for v in row['values']} for n,row in value['rounds'].items()}
+    rounds={n:review_segment_keys(row) for n,row in value['rounds'].items()}
     for row in value['rounds'].values():
         if 'postproduction' in row:
             identities.update(rounds[row['number']])

@@ -53,8 +53,9 @@ export function SongssxSceneVideo({ round, planned, wide, onToggleWide, repeatCo
       notesExportControl={notesExportControl}
       scenePlayback={{ player, start: timing?.start ?? 0,
         videoDescription: video && round && `第${round.number}轮 · ${video.stage}`,
-        label: timing && `GEN ${timing.gen} · ${Number(timing.start.toFixed(3))}–${Number(timing.end.toFixed(3))} 秒`,
+        label: timing && `${timing.gen == null ? '剪辑段' : 'GEN ' + timing.gen} · ${Number(timing.start.toFixed(3))}–${Number(timing.end.toFixed(3))} 秒`,
         onTimeChange: time => {
+          if (tab === 'notes' && timing && timing.gen == null) return;
           const active = timings.find(item => time >= item.start && time < item.end);
           if (active) setSelection(active.id);
         },

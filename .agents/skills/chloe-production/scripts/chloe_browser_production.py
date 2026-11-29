@@ -7,7 +7,7 @@ from urllib.parse import quote
 
 from chloe_production import (state, local, link_path, fields, document, director_slot, STAGES,
                               prompt_sections, check_handoffs, scene_source, timeline_values, upstream_candidate,
-                              SCENE_SLOT, VIDEO_PURPOSE)
+                              review_segment_keys, SCENE_SLOT, VIDEO_PURPOSE)
 from chloe_documents import records, media_reference, MISSING
 from chloe_publication_records import video_progress
 from backend.chloe_read_cache import read_document
@@ -320,10 +320,17 @@ def detail(projects,name,space_api,work,view=None,summary=False,**kwargs):
                               'videos':[], 'shotIds':[], 'scriptHtml':documents.markdown(description, project/'制作记录.md'),
                               'scriptUrl':record['url']}]
             workflow = source_view.get('workflow', 'songssx' if source_view.get('songssx') else 'aimixer')
+            timings = item['edit_intervals']
+            if timings:
+                whole = segments_view[0]
+                segments_view = [{**whole, 'id': cut['id'], 'label': f'第{index}段',
+                                  'duration': cut['end'] - cut['start'],
+                                  'outputDuration': cut['end'] - cut['start']}
+                                 for index, cut in enumerate(timings, 1)]
             rounds.append({'number':item['number'], 'created_at':item['created_at'], 'note':description,
                            'episodeRound':True, 'script':source_view['script'], 'storyboard':source_view['storyboard'],
                            'segments':segments_view, 'record':record, 'issues':[], 'reviewOutputs':review_outputs,
-                           'workflow':workflow, 'songssx':{'recorded':True, 'video':main, 'segments':[]}})
+                           'workflow':workflow, 'songssx':{'recorded':True, 'video':main, 'segments':timings}})
             continue
         script=script_view(item['script'])
         values=[]; contexts={}; issues=[]
@@ -457,7 +464,7 @@ def director_sheets(data,api):
 def validate_notes(project,work,identities,changes,view=None):
     check_work(project,work);data=state(project)
     if view=='archive':raise ValueError('不可写入归档意见')
-    rounds={n:{(v['id'],v['stage'],v['run']) for v in r['values']} for n,r in data['rounds'].items()}
+    rounds={n:review_segment_keys(row) for n,row in data['rounds'].items()}
     if any(r.number not in rounds for r in changes.rounds) or any((n.segment,n.stage,n.run) not in identities and
           (n.roundNumber,n.segment,n.stage,n.run) not in identities or
           n.roundNumber is not None and (n.segment,n.stage,n.run) not in rounds.get(n.roundNumber,set()) for n in changes.notes):
