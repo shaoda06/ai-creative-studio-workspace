@@ -2,7 +2,7 @@ import { useContext, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { get, numberProjects, spaceProjectPath } from './api';
+import { get, isArchivedProject, numberProjects, spaceProjectPath } from './api';
 import type { FileItem, WorkspaceSpace } from './api';
 import { Dialog, Document, FileTree, Preview, PreviewContext, Result } from './components';
 import { ArchivedProjectCard, EntryCard } from './components/EntryCard';
@@ -27,10 +27,10 @@ export function ProjectSpace() {
   const archived = search.get('archive') === '1';
   const reason = search.get('reason') || '';
   const projects = space?.projects || [];
-  const archivedProjects = projects.filter(project => project.archive?.status === 'archived');
+  const archivedProjects = projects.filter(isArchivedProject);
   const reasons = [...new Set(archivedProjects.map(project => project.archive!.reason))];
   const visible = numberProjects(projects)
-    .filter(project => (project.archive?.status === 'archived') === archived)
+    .filter(project => isArchivedProject(project) === archived)
     .filter(project => !archived || !reason || project.archive?.reason === reason);
   const index = useQuery({ queryKey: ['project-index', spaceId], queryFn: () => get<{ title: string; html: string }>(`/api/workspaces/${spaceId}/project-index`), enabled: indexOpen });
   return <div className="home">

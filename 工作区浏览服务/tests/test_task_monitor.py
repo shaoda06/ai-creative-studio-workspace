@@ -25,7 +25,8 @@ class MonitorTests(HttpTestCase):
                         history_updated_at={node['url']:state['ended_at']})
             tasks = SimpleNamespace(public=Mock(return_value=data), rows={'same-id':dict(state=state,input=SimpleNamespace(url=node['url']))})
             self.spaces[identity] = SimpleNamespace(id=identity,name=identity,api='/api/workspaces/'+identity,tasks=tasks)
-        self.registry = SimpleNamespace(items=self.spaces, get=self.spaces.__getitem__, task_history_archives={})
+        self.registry = SimpleNamespace(items=self.spaces, get=self.spaces.__getitem__,
+                                        task_history_archive=lambda source, key: None)
         self.client = TestClient(main.app, base_url='http://127.0.0.1:8782')
         registry = patch.object(main.app.state,'workspaces',self.registry,create=True)
         registry.start()
