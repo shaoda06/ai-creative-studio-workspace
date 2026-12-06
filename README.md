@@ -49,7 +49,7 @@ python3 .agents/skills/chloe-positioning/scripts/chloe_init.py --workspace 'work
 | `.agents/skills/studio-krea2-style-library/` | 风格库使用与维护指引 |
 | `.agents/skills/studio-prompt-library/` | [提示词管理子技能](.agents/skills/studio-prompt-library/SKILL.md)，由各业务按需调用或独立使用，管理统一提示词库中的公开与隐私内容 |
 | `提示词库/` | 统一提示词资料目录；`公开/` 随公共仓库保存和分发，`隐私/` 仅本地保存且不入Git；网页统一管理，一份提示词对应一个MD文件 |
-| `.agents/skills/studio-archive/` | 整个项目的归档标记、浏览分类与关联 Codex 对话归档／恢复，资料保留原位 |
+| [.agents/skills/studio-archive/](.agents/skills/studio-archive/SKILL.md) | 整个项目的归档、网盘备份、经用户确认的本地腾盘和恢复 |
 | `工作区浏览服务/` | React＋FastAPI浏览服务、双击启动、共用解析器与开发历史 |
 | `工作区浏览服务/Krea2风格库/` | 本地浏览页、当前风格资源、更新程序和启动入口 |
 | `workspaces/Nora Workspace/projects/` | Nora真实短剧及角色项目 |
