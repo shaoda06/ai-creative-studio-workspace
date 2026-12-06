@@ -193,6 +193,36 @@ class DetailTests(unittest.IsolatedAsyncioTestCase):
         for item in [detail['outputs'][0], *detail['records']]:
             self.assertTrue(item['url'].startswith('/api/workspaces/archive-space/projects/'))
         self.assertEqual(len(detail['records']), 1)
+
+        project_root = target / 'projects/归档项目'
+        archived_copy = archive.rename(self.root / '离线归档')
+        with self.assertRaisesRegex(ValueError, '历史任务归档登记无效'):
+            Workspaces(self.root, runtime, ProjectFiles(self.root / 'projects'), 'test')
+        (project_root / 'README.md').write_text(
+            '- 项目管理状态：已归档\n- 归档原因：暂缓制作\n'
+            '- 最近归档时间：2026-12-06T12:00:00-06:00\n- 最近恢复时间：无\n'
+            '- 2026-12-06T12:01:00-06:00：现行百度网盘归档包为 `我的应用数据/bdpan/示例.tar.gz`。\n'
+            '- 2026-12-06T12:02:00-06:00：本地腾盘已完成。实测净增 1024 字节。\n',
+            encoding='utf-8',
+        )
+        api.state.workspaces = Workspaces(self.root, runtime, ProjectFiles(self.root / 'projects'), 'test')
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url='http://test') as client:
+            response = await client.get('/tasks/task')
+            self.assertEqual(response.status_code, 200, response.text)
+            output = response.json()['outputs'][0]
+            self.assertEqual((output['status'], output['url']), ('missing', None))
+            self.assertEqual(response.json()['records'], [])
+
+            restored = project_root / '98-归档/原项目'
+            restored.parent.mkdir()
+            archived_copy.rename(restored)
+            with resourceio.edit_index(project_root) as index:
+                index['aliases']['归档/原项目'] = '98-归档/原项目'
+            response = await client.get('/tasks/task')
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()['outputs'][0]['status'], 'saved')
+            self.assertTrue(response.json()['outputs'][0]['url'].startswith('/api/workspaces/archive-space/projects/'))
+            self.assertEqual(len(response.json()['records']), 1)
         self.assertEqual(self.store.db.total_changes, before)
 
 

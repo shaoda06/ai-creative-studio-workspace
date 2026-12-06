@@ -1,4 +1,5 @@
 import { useContext } from 'react';
+import type { ReactNode } from 'react';
 import { TaskApiContext } from './TaskApiContext';
 import { useEffect, useRef, useState } from 'react';
 import './NodeEditor.css';
@@ -10,7 +11,9 @@ interface Row extends SavedNode {
   key: number; original_url: string | null; no_auth: boolean;
 }
 
-export function NodeEditor({ close }: { close: () => void }) {
+export function NodeEditor({ close, workspaceSelector, workspaceFeedback }: {
+  close: () => void; workspaceSelector?: (disabled: boolean) => ReactNode; workspaceFeedback?: ReactNode;
+}) {
   const api = useContext(TaskApiContext);
   const [config, setConfig] = useState<Config | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
@@ -92,8 +95,10 @@ export function NodeEditor({ close }: { close: () => void }) {
     <header className="comfy-node-editor-heading">
       <button autoFocus disabled={saving} onClick={() => dirty ? setConfirmClose(true) : close()}>‹ 返回</button>
       <strong>节点编辑</strong>
+      {workspaceSelector && <div className="node-editor-workspace">{workspaceSelector(dirty || saving)}</div>}
     </header>
     <section className="comfy-node-editor node-editor-body" aria-label="节点编辑" data-node-config-unsaved={dirty || saving}>
+      {workspaceFeedback}
       {confirmReload && <div className="node-editor-confirm" role="status">
         <p>重新载入会放弃尚未保存的节点修改。</p>
         <div><button disabled={busy} onClick={() => { setConfirmReload(false); void load(); }}>放弃修改并重新载入</button>
@@ -110,7 +115,6 @@ export function NodeEditor({ close }: { close: () => void }) {
         if (dirty) setConfirmReload(true); else void load();
       }}>重新载入</button></FloatingMessage>}
       {config && <form onSubmit={event => { event.preventDefault(); void save(); }}>
-        <p className="node-editor-hint">所有项目共用此配置。第一项为默认节点，其余为备用节点。</p>
         <fieldset disabled={busy} className="node-editor-fields">
           {rows.map((row, index) => <section className="node-editor-card" key={row.key} aria-label={`节点${index + 1}`}>
             <div className="node-editor-card-heading"><strong>{index === 0 ? '默认节点' : `备用${index}`}</strong>

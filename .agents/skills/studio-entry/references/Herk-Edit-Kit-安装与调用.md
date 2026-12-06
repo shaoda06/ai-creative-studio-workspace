@@ -6,16 +6,15 @@ Studio 从本工作区的 `.agents/skills/herk-edit-kit/SKILL.md` 进入 Herk Ed
 
 准备 Git、Node.js 22 及以上版本、npm、FFmpeg（含 ffprobe）和 Chrome 或 Chromium。以下命令从 Studio 总工作区根目录执行，Windows 可使用 Git Bash。已有工具目录且只缺 Studio 入口时，确认已装版本和运行依赖后直接执行第 2 步。
 
-1. 获取[依赖登记](../维护规范.md#独立第三方技能登记)指定的完整仓库，并按锁文件安装依赖。上游的配套技能、脚本和许可证都保留在工具目录中。
+1. 按 [Herk Edit Kit 上游说明](https://github.com/nateherkai/herk-edit-kit#readme)获取完整工具，并按取得版本随附的锁文件安装依赖。上游的配套技能、脚本和许可证都保留在工具目录中。
 
    ```bash
-   git clone --no-checkout https://github.com/nateherkai/herk-edit-kit.git .agents/skills/herk-edit-kit &&
-     git -C .agents/skills/herk-edit-kit checkout --detach 10511e5af86fc47756ea89803b397422e2d89284 &&
+   git clone https://github.com/nateherkai/herk-edit-kit.git .agents/skills/herk-edit-kit &&
      npm --prefix .agents/skills/herk-edit-kit ci &&
      npm --prefix .agents/skills/herk-edit-kit run setup
    ```
 
-   克隆及检出成功后，如依赖安装中断，可从 `npm ci` 接着执行。
+   克隆成功后，如依赖安装中断，可从 `npm ci` 接着执行。
 
 2. 在工具根目录生成 Studio 的技能入口。已有可用的根目录 `SKILL.md` 时直接复用。
 
@@ -28,7 +27,7 @@ Studio 从本工作区的 `.agents/skills/herk-edit-kit/SKILL.md` 进入 Herk Ed
 
    # Herk Edit Kit
 
-   先按[能力目录的剪辑动效与导出](能力目录.md#剪辑动效与导出)确认本次范围，再读上游 [short-form-edit](.agents/skills/short-form-edit/SKILL.md) 中与本次工作相关的段落。配套 HyperFrames 和方法资料按该入口引用读取，路径以本目录为工具根。
+   先按[能力目录的剪辑动效与导出](../studio-entry/references/能力目录.md#剪辑动效与导出)确认本次范围，再读上游 [short-form-edit](.agents/skills/short-form-edit/SKILL.md) 中与本次工作相关的段落。配套 HyperFrames 和方法资料按该入口引用读取，路径以本目录为工具根。
 
    复用实际底片的字级时间轴，按项目确认的样式做字幕或图形层。项目目录、素材、音画改动和交付范围沿用工作区实际授权。根目录示例用作技术验证；AIS 品牌素材遵守[许可证](LICENSE)中的单独条款。
    EOF
@@ -44,4 +43,4 @@ Studio 从本工作区的 `.agents/skills/herk-edit-kit/SKILL.md` 进入 Herk Ed
    )
    ```
 
-本地预览与渲染关注 `doctor` 的 Node.js、FFmpeg、ffprobe 和浏览器检查。首次渲染可能下载 HyperFrames 所用的无头浏览器。测试与示例渲染无需 API 密钥。外部服务按所选功能配置，详情见 [上游环境与故障说明](https://github.com/nateherkai/herk-edit-kit/blob/10511e5af86fc47756ea89803b397422e2d89284/docs/SETUP.md)。
+本地预览与渲染关注 `doctor` 的 Node.js、FFmpeg、ffprobe 和浏览器检查。首次渲染可能下载 HyperFrames 所用的无头浏览器。测试与示例渲染无需 API 密钥。外部服务按所选功能配置，详情见 [上游环境与故障说明](https://github.com/nateherkai/herk-edit-kit/blob/main/docs/SETUP.md)。

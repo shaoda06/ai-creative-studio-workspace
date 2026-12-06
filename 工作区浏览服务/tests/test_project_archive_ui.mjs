@@ -46,7 +46,11 @@ try {
       return route.fulfill({ status: 404, json: { detail: 'Unexpected fixture request' } });
     });
     for (const space of spaces) {
-      await page.goto(server.resolvedUrls.local[0] + '#/spaces/' + space.id);
+      await page.goto(server.resolvedUrls.local[0] + '#/');
+      const workspaceCard = page.getByRole('link', { name: new RegExp(space.name) });
+      await workspaceCard.waitFor();
+      assert.match(await workspaceCard.innerText(), /进行中 1 个 · 已归档 2 个/);
+      await workspaceCard.click();
       await page.getByRole('button', { name: '进行中（1）', exact: true }).waitFor();
       await page.waitForFunction(count => document.querySelectorAll('.project-card').length === count, 1);
       assert.equal(await page.locator('.project-card').count(), 1);
@@ -104,8 +108,12 @@ try {
     assert.equal(await page.getByRole('option', { name: /归档项目1/ }).count(), 0);
     await page.keyboard.press('Escape');
     spaces[1].projects = [];
-    await page.goto(server.resolvedUrls.local[0] + '#/spaces/iris');
+    await page.goto(server.resolvedUrls.local[0] + '#/');
     await page.reload();
+    const emptyWorkspace = page.getByRole('link', { name: /Iris 隔离空间/ });
+    await emptyWorkspace.waitFor();
+    assert.match(await emptyWorkspace.innerText(), /进行中 0 个 · 已归档 0 个/);
+    await emptyWorkspace.click();
     await page.getByText('暂无进行中的项目。', { exact: true }).waitFor();
     await page.getByRole('button', { name: '已归档（0）', exact: true }).click();
     await page.getByText('暂无已归档项目。', { exact: true }).waitFor();
@@ -119,5 +127,5 @@ try {
     assert.deepEqual(unexpected, []);
     await page.close();
   }
-  console.log('PASS: three spaces, static archive cards, active links, archive reasons, refresh, switcher badges, empty/error recovery and three desktop sizes. Screenshots: ' + screenshots);
+  console.log('PASS: home workspace counts and links, static archive cards, archive reasons, refresh, switcher badges, empty/error recovery and three desktop sizes. Screenshots: ' + screenshots);
 } finally { await browser.close(); await server.close(); }

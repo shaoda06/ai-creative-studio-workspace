@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createHashRouter, RouterProvider, Routes, Route, Link } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { get } from './api';
+import { get, isArchivedProject } from './api';
 import type { WorkspaceSpace } from './api';
 import { ProjectSpace, FilesProject } from './ProjectSpace';
 import { Result } from './components';
@@ -34,7 +34,12 @@ function Home() {
     <div className="grid"><EntryCard to="/assets/person" title="资产管理" description="人物资料、服装、道具与图片相册" /><EntryCard to="/prompts" title="提示词管理" description="分类整理、编辑与搜索常用提示词" /><EntryCard to="/krea2" title="Krea2 风格库" description="预览、提示词与资源更新" /><EntryCard to="/workflows" title="内置工作流" description="下载画布版与 API 版工作流" /></div>
     <div className="section-heading"><h2>一级项目空间</h2></div>
     <Result page loading={spaces.isPending} error={spaces.error} retry={spaces.refetch} retrying={spaces.isFetching} />
-    <div className="grid">{spaces.data?.map(space => <EntryCard key={space.id} to={`/spaces/${space.id}`} title={space.name} description={`${space.projects.length}个业务项目`} icon="▤" />)}</div>
+    <div className="grid">{spaces.data?.map(space => {
+      const archivedCount = space.projects.filter(isArchivedProject).length;
+      const activeCount = space.projects.length - archivedCount;
+      return <EntryCard key={space.id} to={`/spaces/${space.id}`} title={space.name}
+        description={`进行中 ${activeCount} 个 · 已归档 ${archivedCount} 个`} icon="▤" />;
+    })}</div>
   </div>;
 }
 function App() {
