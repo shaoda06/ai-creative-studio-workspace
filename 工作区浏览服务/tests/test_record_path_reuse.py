@@ -26,12 +26,13 @@ class RecordPathTests(unittest.IsolatedAsyncioTestCase):
         self.data.start_paused = True
         return (await self.store.enqueue(self.data))['local_task_id']
 
-    async def test_known_input_paths_need_no_resolve_for_repeated_record_and_persist(self):
+    async def test_repeated_record_and_persist_reuse_known_input_paths(self):
         key = await self.enqueue()
-        with patch.object(Path, 'resolve', side_effect=AssertionError('known record paths must be reused')):
+        with patch.object(t.paths, '_project_file', wraps=t.paths._project_file) as resolve_file:
             for _ in range(3):
                 self.store.record(key, 'upload', 'started', file=str(self.source), path=self.data.outputs[0].path)
                 self.store.save(key, saved_outputs=[self.data.outputs[0].path])
+        resolve_file.assert_not_called()
         events = json.loads((self.record / '后台过程记录.json').read_text('utf-8'))
         self.assertEqual([event['file'] for event in events if event['stage'] == 'upload'], ['reference.png'] * 3)
         state = json.loads(self.store.db.execute('SELECT state FROM tasks WHERE id=?', (key,)).fetchone()[0])
@@ -79,9 +80,12 @@ class RecordPathTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(t.paths, 'project_file', wraps=t.paths.project_file) as resolve:
             self.store = t.TaskStore(self.root / 'runtime', self.root)
         self.assertTrue(any(call.args[1] == 'reference.png' for call in resolve.call_args_list))
-        with patch.object(Path, 'resolve', side_effect=AssertionError('loaded record paths must be reused')):
+        with patch.object(t.paths, '_project_file', wraps=t.paths._project_file) as resolve_file:
             self.store.record(key, 'restart', 'restored', file=str(self.source))
             self.store.save(key)
+        resolve_file.assert_not_called()
+        events = json.loads((self.record / '后台过程记录.json').read_text('utf-8'))
+        self.assertEqual(events[-1]['file'], 'reference.png')
 
     async def test_explicit_repreparation_rebuilds_converter_from_new_checked_input(self):
         await self.store.prepare_only(self.data)
@@ -93,8 +97,11 @@ class RecordPathTests(unittest.IsolatedAsyncioTestCase):
         changed.uploads[0]['file'] = str(replacement)
         await self.store.prepare_only(changed)
         self.assertIsNot(self.store.record_paths(key), previous)
-        with patch.object(Path, 'resolve', side_effect=AssertionError('new input is already checked')):
+        with patch.object(t.paths, '_project_file', wraps=t.paths._project_file) as resolve_file:
             self.store.record(key, 'upload', 'started', file=str(replacement))
+        resolve_file.assert_not_called()
+        events = json.loads((self.record / '后台过程记录.json').read_text('utf-8'))
+        self.assertEqual(events[-1]['file'], 'replacement.png')
 
     async def test_projects_do_not_share_conversion_cache(self):
         first = t.paths.RecordPaths(self.project)

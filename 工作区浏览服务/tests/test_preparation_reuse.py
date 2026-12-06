@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -157,20 +158,32 @@ class FrozenReuseTests(unittest.TestCase):
     def test_existing_frozen_file_changing_before_save_is_not_accepted(self):
         self.freeze()
         target = self.root / '输入素材/公共.png'
-        with self.inject_on_local_reference(lambda: target.write_bytes(b'concurrent replacement')):
+        mode = stat.S_IMODE(target.stat().st_mode)
+        self.assertFalse(mode & stat.S_IWRITE)
+
+        def replace_frozen_file():
+            target.chmod(mode | stat.S_IWRITE)
+            try:
+                target.write_bytes(b'concurrent replacement')
+            finally:
+                target.chmod(mode)
+
+        with self.inject_on_local_reference(replace_frozen_file):
             with self.assertRaisesRegex(ValueError, '保存前发生变化'):
                 self.freeze()
         self.assertEqual(target.read_bytes(), b'concurrent replacement')
 
-    def test_exclusive_create_still_stops_a_race_after_the_final_check(self):
+    def test_png_install_stops_a_race_after_the_final_check(self):
         target = self.root / '输入素材/公共.png'
-        original = Path.open
-        def open_file(path, mode='r', *args, **kwargs):
-            if path == target and mode == 'xb':
-                with original(path, 'wb') as stream:
+        original = os.link
+
+        def link_file(source, destination, *args, **kwargs):
+            if Path(destination) == target:
+                with target.open('xb') as stream:
                     stream.write(b'race winner')
-            return original(path, mode, *args, **kwargs)
-        with patch.object(Path, 'open', open_file):
+            return original(source, destination, *args, **kwargs)
+
+        with patch.object(os, 'link', link_file):
             with self.assertRaises(FileExistsError):
                 self.freeze()
         self.assertEqual(target.read_bytes(), b'race winner')
@@ -230,16 +243,22 @@ class FrozenReuseTests(unittest.TestCase):
     def test_junction_retargeting_cannot_use_a_cached_address_to_escape(self):
         if os.name != 'nt':
             self.skipTest('Windows junction boundary')
-        inside = self.project / '图片'
-        outside = Path(self.temp.name) / 'outside'
+        root = Path(self.temp.name)
+        project = root / 'workspace/projects/联接项目'
+        inside = project / '图片'
+        outside = root / 'outside'
+        inside.mkdir(parents=True)
+        (inside / '公共.png').write_bytes(b'inside')
         outside.mkdir()
         (outside / '公共.png').write_bytes(b'outside')
-        alias = self.project / 'alias'
+        alias = project / 'alias'
+
         def link(target):
             subprocess.run(['cmd', '/c', 'mklink', '/J', str(alias), str(target)],
                            check=True, capture_output=True)
+
         link(inside)
-        scope = PreparationPaths(self.project)
+        scope = PreparationPaths(project)
         self.assertEqual(scope.file(alias / '公共.png'), inside / '公共.png')
         alias.rmdir()  # Removes only this temporary junction, never its target.
         link(outside)
