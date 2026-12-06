@@ -20,13 +20,29 @@ try {
     remote_url: 'http://fixture-node', created_at: '2026-10-27T00:00:00+08:00', source_session_name: '测试会话', can_transfer: true, transfer_targets: [{ url: 'http://fixture-backup', name: '备选节点' }] }));
   let failAction = false, failOrder = false, failReload = false, breakNextReload = false;
   let holdAction = false, releaseAction;
+  const configReads = [];
+  const configNodes = {
+    '/api/comfy/config/read': 'http://fixture-nora',
+    '/api/workspaces/commercial/comfy/config/read': 'http://fixture-iris',
+    '/api/workspaces/chloe/comfy/config/read': null,
+  };
   page.on('pageerror', e => errors.push(String(e)));
   page.on('console', m => { if (m.type() === 'error' && !m.text().includes('409') && !m.text().includes('503')) errors.push(m.text()); });
   await page.route('**/api/**', async route => {
     const req = route.request(), url = new URL(req.url()), path = url.pathname.replace(/^\/api\/workspaces\/nora(?=\/)/, '/api');
+    if (req.method() === 'POST' && Object.hasOwn(configNodes, url.pathname)) {
+      configReads.push(url.pathname);
+      const nodeUrl = configNodes[url.pathname];
+      const nodes = nodeUrl ? [{ url: nodeUrl, has_auth: false, locked: false, username: '', password: '' }] : [];
+      return route.fulfill({ json: { revision: 'fixture', nodes } });
+    }
     const body = req.method() !== 'GET' ? req.postDataJSON() : null;
     if (req.method() !== 'GET') { assert.ok(url.pathname.startsWith('/api/workspaces/nora/'), 'Iris页面上的Nora任务操作必须发回Nora'); writes.push({ path, body }); }
-    if (path === '/api/workspaces') return route.fulfill({ json: [{ id: 'nora', name: '示例空间', view: 'serial-drama', projects: [] }] });
+    if (path === '/api/workspaces') return route.fulfill({ json: [
+      { id: 'nora', name: '示例空间', view: 'serial-drama', projects: [] },
+      { id: 'commercial', name: '商业示例空间', view: 'iris-commercial', projects: [] },
+      { id: 'chloe', name: '带货示例空间', view: 'chloe-commerce', projects: [] },
+    ] });
     if (path === '/api/task-monitor') {
       if (failReload) { failReload = false; return route.fulfill({ status: 503, json: { detail: '模拟刷新失败' } }); }
       const counts = node => ({ queued: rows.filter(t => t.remote_url === node && t.category === 'queued').length, paused: rows.filter(t => t.remote_url === node && t.category === 'paused').length, history: node === 'http://fixture-node' ? 1 : 0 });
@@ -152,6 +168,53 @@ try {
   await dialog.getByRole('button', { name: '关闭', exact: true }).click();
   assert.equal(await side.getAttribute('data-open'),'true','详情弹窗操作不误关侧栏');
   assert.ok(await local.locator('.comfy-queue-body').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'窄屏队列按钮不横向撑宽');
+  await side.getByRole('button', { name: '编辑', exact: true }).click();
+  const selector = side.getByRole('combobox', { name: '节点配置所属空间' });
+  const editor = side.getByRole('region', { name: '节点编辑', exact: true });
+  await editor.getByRole('button', { name: /添加节点/ }).waitFor();
+  const layout = await selector.evaluate(el => {
+    const header = el.closest('header');
+    if (!header) return null;
+    const title = header.querySelector('strong');
+    const middle = element => {
+      const rect = element.getBoundingClientRect();
+      return rect.top + rect.height / 2;
+    };
+    return {
+      sameRow: Math.abs(middle(el) - middle(title)) <= 1,
+      rightOfTitle: el.getBoundingClientRect().left >= title.getBoundingClientRect().right,
+      bodyAfterHeader: Math.abs(header.nextElementSibling.getBoundingClientRect().top - header.getBoundingClientRect().bottom) <= 1,
+      fillsNoExtraRow: header.parentElement.children.length === 2
+        && header.getBoundingClientRect().height <= Math.max(el.offsetHeight, title.offsetHeight, header.firstElementChild.offsetHeight) + 34,
+    };
+  });
+  assert.deepEqual(layout, { sameRow: true, rightOfTitle: true, bodyAfterHeader: true, fillsNoExtraRow: true }, `${width}px 节点编辑顶栏`);
+  const address = editor.getByLabel('节点1地址', { exact: true });
+  assert.equal(await address.inputValue(), 'http://fixture-iris');
+  await selector.click();
+  await page.getByRole('option', { name: '示例空间', exact: true }).click();
+  assert.ok(await editor.isVisible(), '切换工作区后仍在节点编辑页');
+  await editor.getByRole('button', { name: /添加节点/ }).waitFor();
+  assert.equal(await address.inputValue(), 'http://fixture-nora');
+  await address.fill('http://fixture-nora-draft');
+  assert.ok(await selector.isDisabled(), '有未保存的修改时保留当前配置');
+  await editor.getByRole('button', { name: '还原', exact: true }).click();
+  assert.equal(await address.inputValue(), 'http://fixture-nora');
+  await selector.press('Enter');
+  await selector.press('End');
+  await selector.press('Enter');
+  assert.ok(await editor.isVisible());
+  await editor.getByText('尚未配置节点，点击下方添加。').waitFor();
+  assert.equal(await address.count(), 0);
+  await selector.click();
+  await page.getByRole('option', { name: '商业示例空间', exact: true }).click();
+  assert.ok(await editor.isVisible());
+  await editor.getByRole('button', { name: /添加节点/ }).waitFor();
+  assert.equal(await address.inputValue(), 'http://fixture-iris');
+  assert.deepEqual(configReads, ['/api/workspaces/commercial/comfy/config/read', '/api/comfy/config/read',
+    '/api/workspaces/chloe/comfy/config/read', '/api/workspaces/commercial/comfy/config/read']);
+  await side.getByRole('button', { name: /返回/ }).click();
+  await local.waitFor();
   assert.equal(await page.locator('vite-error-overlay').count(),0);
   assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);
   await page.screenshot({path:out+'/'+width+'.png'});

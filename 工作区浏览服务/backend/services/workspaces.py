@@ -7,7 +7,7 @@ from urllib.parse import quote, unquote
 
 from backend.services.project_files import ProjectFiles
 from project_resources import resource_directory, resolve_file
-from workspace_project_index import has_nested_project_details, ordered_projects, project_directories
+from workspace_project_index import has_nested_project_details, ordered_projects, project_directories, read_archive
 
 
 @dataclass
@@ -83,18 +83,28 @@ class Workspaces:
                 source = entry['source_space']
                 project = entry['project']
                 relative = Path(entry['directory'])
+                if (source not in self.items or relative.is_absolute()
+                        or not relative.parts or any(part.startswith('.') for part in relative.parts)):
+                    raise ValueError('历史任务归档登记无效：' + project)
                 project_root = space.projects.project(project)
                 directory = resolve_file(project_root, relative)
-                if (source not in self.items or relative.is_absolute()
-                        or not relative.parts or any(part.startswith('.') for part in relative.parts)
-                        or not directory.is_relative_to(project_root) or not directory.is_dir()):
-                    raise ValueError('历史任务归档登记无效：' + project)
+                if not directory.is_dir():
+                    archive = read_archive(project_root).get('archive', {})
+                    if directory.exists() or not archive.get('diskCleanup', {}).get('restorePath'):
+                        raise ValueError('历史任务归档登记无效：' + project)
                 prefix = f'{space.api}/projects/{quote(project, safe="")}/files/{quote(relative.as_posix(), safe="/")}/'
                 for task_id in entry['task_ids']:
                     key = (source, task_id)
                     if key in self.task_history_archives:
                         raise ValueError('历史任务归档重复登记：' + task_id)
-                    self.task_history_archives[key] = (directory, prefix)
+                    self.task_history_archives[key] = (project_root, relative, prefix)
+
+    def task_history_archive(self, source, task_id):
+        registration = self.task_history_archives.get((source, task_id))
+        if registration is None:
+            return None
+        project_root, relative, prefix = registration
+        return resolve_file(project_root, relative), prefix
 
     def get(self, identity):
         return self.items[identity]

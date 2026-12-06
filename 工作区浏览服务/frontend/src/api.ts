@@ -64,9 +64,12 @@ export interface ProjectArchive {
   diskCleanup?: { releasedBytes: number; restorePath: string };
 }
 export interface WorkspaceSpace { project_layout?: 'flat' | 'nested'; id: string; name: string; view: 'serial-drama' | 'iris-commercial' | 'chloe-commerce' | 'files'; projects: { id: string; name: string; archive?: ProjectArchive; detailsAvailable?: boolean }[] }
+export function isArchivedProject(project: WorkspaceSpace['projects'][number]) {
+  return project.archive?.status === 'archived';
+}
 export function numberProjects(projects: WorkspaceSpace['projects']) {
   const counts = { active: 0, archived: 0 };
-  return projects.map(project => ({ ...project, number: ++counts[project.archive?.status === 'archived' ? 'archived' : 'active'] }));
+  return projects.map(project => ({ ...project, number: ++counts[isArchivedProject(project) ? 'archived' : 'active'] }));
 }
 export const spaceProjectPath = (space: WorkspaceSpace, name: string) => space.view === 'serial-drama'
   ? `/projects/${encodeURIComponent(name)}` : space.project_layout === 'nested' ? `/spaces/${space.id}/contexts/${encodeURIComponent(name)}` : `/spaces/${space.id}/projects/${encodeURIComponent(name)}`;

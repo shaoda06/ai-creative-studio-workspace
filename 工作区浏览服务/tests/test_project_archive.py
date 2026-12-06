@@ -50,16 +50,19 @@ class ProjectArchiveTests(HttpTestCase):
 
     def test_three_spaces_read_whole_project_and_restore_without_changing_progress(self):
         paths = [self.nora / 'projects/甲项目', self.iris / 'projects/甲项目', self.account]
-        for path, reason in zip(paths, ['暂缓制作', '停止合作', '停止运营']):
+        reasons = {'nora': '暂缓制作', 'iris': '停止合作', 'chloe': '停止运营'}
+        for path, reason in zip(paths, reasons.values()):
             readme = path / 'README.md'
             readme.write_text(readme.read_text() + '\n' + ARCHIVED.replace('暂缓制作', reason))
         before = {p: p.read_bytes() for root in paths for p in root.rglob('*') if p.is_file()}
         response = self.client.get('/api/workspaces')
         self.assertEqual(response.status_code, 200, response.text)
-        for space, reason in zip(response.json(), ['暂缓制作', '停止合作', '停止运营']):
+        spaces = response.json()
+        self.assertCountEqual([space['id'] for space in spaces], reasons.keys())
+        for space in spaces:
             item = next(p for p in space['projects'] if p['id'] == '甲项目')
             self.assertEqual(item['archive']['status'], 'archived')
-            self.assertEqual(item['archive']['reason'], reason)
+            self.assertEqual(item['archive']['reason'], reasons[space['id']])
         self.assertEqual(next(p for p in self.client.get('/api/projects').json() if p['id'] == '甲项目')['archive']['status'], 'archived')
         self.assertEqual(next(p for p in self.client.get('/api/workspaces/iris/projects').json() if p['id'] == '甲项目')['archive']['reason'], '停止合作')
         self.assertEqual(before, {p: p.read_bytes() for p in before})
