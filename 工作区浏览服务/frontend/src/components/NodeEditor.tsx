@@ -115,7 +115,6 @@ export function NodeEditor({ close, workspaceSelector, workspaceFeedback }: {
         if (dirty) setConfirmReload(true); else void load();
       }}>重新载入</button></FloatingMessage>}
       {config && <form onSubmit={event => { event.preventDefault(); void save(); }}>
-        <p className="node-editor-hint">所有项目共用此配置。第一项为默认节点，其余为备用节点。</p>
         <fieldset disabled={busy} className="node-editor-fields">
           {rows.map((row, index) => <section className="node-editor-card" key={row.key} aria-label={`节点${index + 1}`}>
             <div className="node-editor-card-heading"><strong>{index === 0 ? '默认节点' : `备用${index}`}</strong>
