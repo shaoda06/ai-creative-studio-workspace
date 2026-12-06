@@ -117,7 +117,8 @@ def _project_file(project, value, *, recorded=False):
         raise ValueError('输出或项目文件路径越出项目；共用资源仅可作为输入')
     path = Path(spelling)
     windows = PureWindowsPath(spelling)
-    absolute = path.is_absolute() or windows.is_absolute()
+    # On Windows a saved POSIX path looks drive-relative to the native parser.
+    absolute = path.is_absolute() or windows.is_absolute() or (recorded and spelling.startswith('/'))
     resolved = path.resolve() if absolute else None
     if recorded and absolute and not resolved.is_relative_to(project):
         marker = '/projects/' + project.name + '/'

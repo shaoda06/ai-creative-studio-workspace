@@ -1,7 +1,7 @@
 """Read commercial task evidence into the shared video reviewer, without EP directories."""
 from copy import deepcopy
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import sys
 from urllib.parse import quote, urlsplit
@@ -27,12 +27,30 @@ def production_section(project, work=None):
     return next(((root / name).relative_to(project).as_posix() for name in ('06-视频生产', '06-视频制作') if (root / name).is_dir()), None)
 
 
-def local_key(project, value, old_root=None):
-    path = Path(value)
+def recorded_path(value):
+    spelling = str(value)
+    windows = PureWindowsPath(spelling)
+    if windows.drive or (not spelling.startswith('/') and '\\' in spelling):
+        return windows
+    return PurePosixPath(spelling)
+
+
+def recorded_relative(project, value, old_root=None):
+    path = recorded_path(value)
     if path.is_absolute():
-        path = path.relative_to(old_root or project)
-    target = (project / path).resolve()
-    if not target.is_relative_to(project.resolve()) or any(part.startswith('.') for part in path.parts):
+        original = recorded_path(old_root or project)
+        if type(path) is not type(original) or not path.is_relative_to(original):
+            raise ValueError('制作资料越出项目：' + str(value))
+        path = path.relative_to(original)
+    if path.anchor or any(part.startswith('.') for part in path.parts):
+        raise ValueError('制作资料越出项目：' + str(value))
+    return path
+
+
+def local_key(project, value, old_root=None):
+    relative = recorded_relative(project, value, old_root)
+    target = project.joinpath(*relative.parts).resolve()
+    if not target.is_relative_to(project.resolve()):
         raise ValueError('制作资料越出项目：' + str(value))
     return resources.resolve_file(project, target).relative_to(project.resolve()).as_posix()
 
@@ -112,7 +130,9 @@ def production_data(project, api, work=None, *, legacy_fallback=True, executions
             state_path = record / '后台任务状态.json'
             state = records.read(state_path) if records.exists(state_path) else {}
             check_path = record / '执行检查报告.json'
-            sources = records.read(check_path).get('sources', {}) if records.exists(check_path) else {}
+            sources = records.read(check_path).get('sources', {}) if request and records.exists(check_path) else {}
+            sources = {recorded_relative(project, key, task['project']).as_posix(): stamp
+                       for key, stamp in sources.items()}
             product_path = record / '视频产物.json'
             products = {local_key(project, key): value for key, value in records.read(product_path)['candidates'].items()} if records.exists(product_path) else {}
             outputs = (task.get('segment_plan') or {}).get('targets', []) + task.get('outputs', [])
@@ -238,14 +258,14 @@ def historical_contexts(root, contexts):
     declared = re.search(r'当前目录仍为\s*`([^`]+)`', readme.read_text('utf-8')) if readme.is_file() else None
     if not declared:
         return contexts
-    original = Path(declared[1])
+    original = recorded_path(declared[1])
     result = deepcopy(contexts)
     for context in result.values():
         for references in context.get('references', {}).values():
             for reference in references:
-                path = Path(reference['file'])
-                if path.is_absolute() and path.is_relative_to(original):
-                    reference['file'] = local_key(root, path.relative_to(original))
+                path = recorded_path(reference['file'])
+                if path.is_absolute() and type(path) is type(original) and path.is_relative_to(original):
+                    reference['file'] = local_key(root, reference['file'], declared[1])
     return result
 
 

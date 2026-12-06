@@ -12,6 +12,7 @@ from backend.services.projects import ProjectStore
 from backend.services.workspaces import Workspaces
 from tests.http_case import HttpTestCase
 import execution_records as records
+import project_resources as resources
 
 
 class ProjectProductionTests(HttpTestCase):
@@ -50,7 +51,7 @@ class ProjectProductionTests(HttpTestCase):
         self.task = {'task_type': 'video-first-pass', 'project': '/old/workspace/projects/同名项目',
             'record_dir': '/old/workspace/projects/同名项目/06-视频生产/执行记录/R001-一采', 'outputs': [],
             'uploads': [{'file': '/old/workspace/projects/同名项目/face.png', 'node': '502', 'input': 'timeline_data', 'json-path': ['segments', 0, 'refs', 0, 'imageFile']}],
-            'segment_plan': {'director_node': '502', 'targets': [{'index': 0, 'path': self.key}]}}
+            'segment_plan': {'director_node': '502', 'targets': [{'index': 0, 'path': '/old/workspace/projects/同名项目/' + self.key}]}}
         self.journal = self.directory / '提交任务清单-v01-装配结果.json'
         self.journal.write_text(json.dumps({'tasks': [self.task], 'accepted': [{'local_task_id': 'fixture'}]}))
         records.initialize(self.directory)
@@ -66,7 +67,10 @@ class ProjectProductionTests(HttpTestCase):
         self.assertFalse(video['approved'])
         self.assertFalse(video['adoptionKnown'])
         self.assertEqual(video['context']['references']['segment'][0]['label'], 'Picture 3')
+        reference = video['context']['references']['segment'][0]
+        self.assertEqual(self.client.get(reference['url']).content, b'face')
         self.assertIn('/commercial/', video['url'])
+        self.assertEqual(self.client.get(video['url']).content, b'isolated video')
         self.assertIn('Actual shot.', video['context']['prompts']['english'])
         self.assertEqual(video['context']['shots'][0]['duration'], 3)
         self.assertEqual(self.client.get(self.api).json()['productionSection'], '06-视频生产')
@@ -130,24 +134,38 @@ class ProjectProductionTests(HttpTestCase):
     def test_notes_reject_other_candidates_foreign_origins_and_archived_projects(self):
         self.assertEqual(self.client.put(self.api + '/production-notes', json=dict(self.note, run='R999')).status_code, 409)
         self.assertEqual(self.client.put(self.api + '/production-notes', json=self.note, headers={'Origin': 'https://unrelated.invalid'}).status_code, 403)
-        (self.project / '.archived').write_text('历史只读')
+        (self.project / '.archived').write_text('历史只读', encoding='utf-8')
         self.assertEqual(self.client.put(self.api + '/production-notes', json=self.note).status_code, 409)
 
-    def test_paths_and_symlinks_cannot_leave_project(self):
-        self.task['segment_plan']['targets'][0]['path'] = '../foreign.mp4'
-        self.journal.write_text(json.dumps({'tasks': [self.task], 'accepted': [{'local_task_id': 'fixture'}]}))
-        self.assertEqual(self.client.get(self.api + '/production').status_code, 409)
+    def test_paths_cannot_leave_project(self):
+        for foreign in ('../foreign.mp4', self.task['project'] + '/../foreign.mp4',
+                        '/another/workspace/projects/同名项目/' + self.key):
+            with self.subTest(foreign=foreign):
+                self.task['segment_plan']['targets'][0]['path'] = foreign
+                self.journal.write_text(json.dumps({'tasks': [self.task], 'accepted': [{'local_task_id': 'fixture'}]}))
+                result = self.client.get(self.api + '/production')
+                self.assertEqual(result.status_code, 409)
+                self.assertIn(foreign, result.json()['detail'])
         self.assertEqual(self.client.get(self.api + '/production-context', params={'source': '../foreign', 'identity': 'EP001-C001-P001-R001-一采'}).status_code, 409)
+
+    def test_notes_symlinks_cannot_leave_project(self):
         foreign = self.root / 'foreign-notes.json'
         foreign.write_text('private')
-        (self.project / '06-视频生产/视频修改意见.json').symlink_to(foreign)
+        try:
+            (self.project / '06-视频生产/视频修改意见.json').symlink_to(foreign)
+        except OSError as error:
+            if getattr(error, 'winerror', None) == 1314:
+                self.skipTest('Windows未授予创建符号链接的权限')
+            raise
         self.assertEqual(self.client.get(self.api + '/production-notes').status_code, 503)
         self.assertEqual(foreign.read_text(), 'private')
 
     def test_changed_reference_is_not_shown_as_the_original(self):
         source = self.project / 'face.png'
         info = source.stat()
-        records.write(self.directory / '执行检查报告.json', {'sources': {'face.png': [info.st_size, info.st_mtime_ns]}})
+        resources.initialize(self.project)
+        recorded = self.task['uploads'][0]['file']
+        records.write(self.directory / '执行检查报告.json', {'sources': {recorded: [info.st_size, info.st_mtime_ns]}})
         source.write_bytes(b'changed source')
         value = self.client.get(self.api + '/production').json()['segments'][0]['videos'][0]['context']
         self.assertNotIn('url', value['references']['segment'][0])
@@ -155,9 +173,9 @@ class ProjectProductionTests(HttpTestCase):
 
     def test_missing_request_does_not_use_prepared_workflow(self):
         archive = self.directory / records.ARCHIVE
-        data = json.loads(archive.read_text())
+        data = json.loads(archive.read_text(encoding='utf-8'))
         del data['records']['请求.json']
-        archive.write_text(json.dumps(data))
+        archive.write_text(json.dumps(data), encoding='utf-8')
         self.task['workflow'] = {'planned': 'never displayed as submitted'}
         self.journal.write_text(json.dumps({'tasks': [self.task], 'accepted': [{'local_task_id': 'fixture'}]}))
         context = self.client.get(self.api + '/production').json()['segments'][0]['videos'][0]['context']
@@ -165,7 +183,7 @@ class ProjectProductionTests(HttpTestCase):
         self.assertIn('实际提交请求尚未保存', context['issues'][0])
 
     def test_archive_rebases_only_the_explicit_original_root_in_memory(self):
-        (self.project / 'README.md').write_text('当前目录仍为`/old/workspace/projects/同名项目/`。')
+        (self.project / 'README.md').write_text('当前目录仍为`/old/workspace/projects/同名项目/`。', encoding='utf-8')
         contexts = {'version': {'references': {'common': [], 'segment': [
             {'file': '/old/workspace/projects/同名项目/face.png', 'label': 'Picture 1'},
             {'file': '/other/projects/同名项目/face.png', 'label': 'Picture 2'}]}}}
@@ -173,3 +191,22 @@ class ProjectProductionTests(HttpTestCase):
         self.assertEqual(value['version']['references']['segment'][0]['file'], 'face.png')
         self.assertEqual(value['version']['references']['segment'][1]['file'], '/other/projects/同名项目/face.png')
         self.assertTrue(contexts['version']['references']['segment'][0]['file'].startswith('/old/'))
+
+    def test_archive_context_serves_references_from_the_moved_archive(self):
+        archive = self.project / '归档/Nora原项目'
+        mapping = archive / '09-剧集制作/EP001/其他资料/执行附件/旧任务/输入映射.json'
+        mapping.parent.mkdir(parents=True)
+        (archive / '参考图.png').write_bytes(b'archived reference')
+        identity = 'EP001-C001-P001-R001-一采'
+        for previous in ('/Users/test/projects/同名项目', '/home/test/projects/同名项目', r'D:\Studio\projects\同名项目'):
+            with self.subTest(previous=previous):
+                (archive / 'README.md').write_text(f'当前目录仍为`{previous}`。', encoding='utf-8')
+                data = {'generation_contexts': [{'identity': identity, 'references': {'segment': [
+                    {'file': previous + '/参考图.png', 'label': 'Picture 1'}]}}]}
+                mapping.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+                result = self.client.get(self.api + '/production-context', params={
+                    'source': '归档/Nora原项目', 'identity': identity})
+                self.assertEqual(result.status_code, 200, result.text)
+                reference, = result.json()['references']['segment']
+                self.assertEqual(self.client.get(reference['url']).content, b'archived reference')
+                self.assertEqual(json.loads(mapping.read_text(encoding='utf-8')), data)

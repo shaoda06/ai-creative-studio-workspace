@@ -61,13 +61,15 @@ class IrisWorkbenchTests(fixtures.IrisWorksTests):
         output = root + '候选/S001-整场后处理.mp4'
         record = root + '执行记录/R002-后处理'
         declaration = {'label': '整场 30 fps', 'postprocess': record, 'source': source}
-        task = {'task_type': 'video-postprocess', 'record_dir': record, 'project': str(self.project),
-                'uploads': [{'file': source}], 'outputs': [{'path': output, 'response_name': '取回.json'}]}
+        original = '/Users/iris/workspace/projects/' + self.project.name
+        task = {'task_type': 'video-postprocess', 'record_dir': original + '/' + record, 'project': original,
+                'uploads': [{'file': original + '/' + source}],
+                'outputs': [{'path': original + '/' + output, 'response_name': '取回.json'}]}
         self.write(source, '整场原片')
         self.write(record + '/任务清单-装配结果.json', json.dumps({'accepted': [True], 'tasks': [task]}))
         self.write(record + '/执行检查报告.json', json.dumps({'prepared_input': task}))
         self.write(record + '/后台任务状态.json', json.dumps({
-            'id': 'whole-task', 'task_type': task['task_type'], 'record_dir': record, 'status': 'local_queued'}))
+            'id': 'whole-task', 'task_type': task['task_type'], 'record_dir': task['record_dir'], 'status': 'local_queued'}))
         segment_record = root + '执行记录/R003-后处理'
         segment_output = root + '候选/P001-后处理.mp4'
         segment_task = {**task, 'record_dir': segment_record, 'uploads': [{'file': first['segments'][0]['file']}],
