@@ -31,23 +31,25 @@ export function TaskSidebar({ spaceId = 'nora' }: { spaceId?: string }) {
   const routeSpace = spaceId;
   const [selected, setSelected] = useState(routeSpace);
   const [open, setOpen] = useState(false);
+  const [editingNodes, setEditingNodes] = useState(false);
   const spaces = useQuery({ queryKey: ['workspaces'], queryFn: () => get<WorkspaceSpace[]>('/api/workspaces'), refetchInterval: 5000 });
   useEffect(() => { if (!open && !document.querySelector('[data-node-config-unsaved="true"]')) setSelected(routeSpace); }, [routeSpace, open]);
   const api = selected === 'nora' ? '/api' : `/api/workspaces/${selected}`;
   const workspaceSelector = (disabled: boolean) => <TabSelect label="节点配置所属空间" size="compact" disabled={disabled} selected={selected} onChange={setSelected}
     items={(spaces.data || []).map(space => ({ value: space.id, label: space.name }))} />;
   return <TaskApiContext.Provider value={api}><ScopedTaskSidebar key={api} open={open} setOpen={setOpen}
+    editingNodes={editingNodes} setEditingNodes={setEditingNodes}
     workspaceSelector={workspaceSelector}
     workspaceFeedback={<Result loading={false} error={spaces.error} retry={spaces.refetch} retrying={spaces.isFetching} />} /></TaskApiContext.Provider>;
 }
 
-function ScopedTaskSidebar({ open, setOpen, workspaceSelector, workspaceFeedback }: {
-  open: boolean; setOpen: (value: boolean) => void; workspaceSelector: (disabled: boolean) => ReactNode; workspaceFeedback: ReactNode;
+function ScopedTaskSidebar({ open, setOpen, editingNodes, setEditingNodes, workspaceSelector, workspaceFeedback }: {
+  open: boolean; setOpen: (value: boolean) => void; editingNodes: boolean; setEditingNodes: (value: boolean) => void;
+  workspaceSelector: (disabled: boolean) => ReactNode; workspaceFeedback: ReactNode;
 }) {
   const api = useContext(TaskApiContext);
   const notify = useNotify();
   const sidebar = useRef<HTMLElement>(null);
-  const [editingNodes, setEditingNodes] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [detailApi, setDetailApi] = useState(api);
   const showDetails = (id: string, ownerApi = api) => { setDetailApi(ownerApi); setDetailId(id); };
@@ -262,7 +264,7 @@ function ScopedTaskSidebar({ open, setOpen, workspaceSelector, workspaceFeedback
       </span></button>
     <div id="comfy-task-list" className="comfy-task-content" data-view={editingNodes ? 'nodes' : 'tasks'} hidden={!open}>
       {editingNodes ? <NodeEditor close={() => setEditingNodes(false)}
-        workspaceSelector={workspaceSelector(busy || dragToken.current !== null)} workspaceFeedback={workspaceFeedback} /> : <>
+        workspaceSelector={disabled => workspaceSelector(disabled || busy || dragToken.current !== null)} workspaceFeedback={workspaceFeedback} /> : <>
       <div><div className="comfy-node-heading"><strong>全部工作区任务</strong></div>
       <div className="comfy-node-heading"><UnderlineTabs scrollable label="远端节点" selected={selectedNode?.url || ''} disabled={busy || dragToken.current !== null}
         onChange={url => setSelectedUrl(url)} items={nodes.map(node => ({ value: node.url, label: node.name,

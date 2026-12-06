@@ -21,13 +21,20 @@ try {
   let failAction = false, failOrder = false, failReload = false, breakNextReload = false;
   let holdAction = false, releaseAction;
   const configReads = [];
+  const configNodes = {
+    '/api/comfy/config/read': 'http://fixture-nora',
+    '/api/workspaces/commercial/comfy/config/read': 'http://fixture-iris',
+    '/api/workspaces/chloe/comfy/config/read': null,
+  };
   page.on('pageerror', e => errors.push(String(e)));
   page.on('console', m => { if (m.type() === 'error' && !m.text().includes('409') && !m.text().includes('503')) errors.push(m.text()); });
   await page.route('**/api/**', async route => {
     const req = route.request(), url = new URL(req.url()), path = url.pathname.replace(/^\/api\/workspaces\/nora(?=\/)/, '/api');
-    if (req.method() === 'POST' && ['/api/comfy/config/read', '/api/workspaces/commercial/comfy/config/read'].includes(url.pathname)) {
+    if (req.method() === 'POST' && Object.hasOwn(configNodes, url.pathname)) {
       configReads.push(url.pathname);
-      return route.fulfill({ json: { revision: 'fixture', nodes: [] } });
+      const nodeUrl = configNodes[url.pathname];
+      const nodes = nodeUrl ? [{ url: nodeUrl, has_auth: false, locked: false, username: '', password: '' }] : [];
+      return route.fulfill({ json: { revision: 'fixture', nodes } });
     }
     const body = req.method() !== 'GET' ? req.postDataJSON() : null;
     if (req.method() !== 'GET') { assert.ok(url.pathname.startsWith('/api/workspaces/nora/'), 'Iris页面上的Nora任务操作必须发回Nora'); writes.push({ path, body }); }
@@ -182,12 +189,30 @@ try {
     };
   });
   assert.deepEqual(layout, { sameRow: true, rightOfTitle: true, bodyAfterHeader: true, fillsNoExtraRow: true }, `${width}px 节点编辑顶栏`);
+  const address = editor.getByLabel('节点1地址', { exact: true });
+  assert.equal(await address.inputValue(), 'http://fixture-iris');
   await selector.click();
   await page.getByRole('option', { name: '示例空间', exact: true }).click();
-  assert.equal(await side.getAttribute('data-open'), 'true');
-  await side.getByRole('button', { name: '编辑', exact: true }).click();
+  assert.ok(await editor.isVisible(), '切换工作区后仍在节点编辑页');
   await editor.getByRole('button', { name: /添加节点/ }).waitFor();
-  assert.deepEqual(configReads, ['/api/workspaces/commercial/comfy/config/read', '/api/comfy/config/read']);
+  assert.equal(await address.inputValue(), 'http://fixture-nora');
+  await address.fill('http://fixture-nora-draft');
+  assert.ok(await selector.isDisabled(), '有未保存的修改时保留当前配置');
+  await editor.getByRole('button', { name: '还原', exact: true }).click();
+  assert.equal(await address.inputValue(), 'http://fixture-nora');
+  await selector.press('Enter');
+  await selector.press('End');
+  await selector.press('Enter');
+  assert.ok(await editor.isVisible());
+  await editor.getByText('尚未配置节点，点击下方添加。').waitFor();
+  assert.equal(await address.count(), 0);
+  await selector.click();
+  await page.getByRole('option', { name: '商业示例空间', exact: true }).click();
+  assert.ok(await editor.isVisible());
+  await editor.getByRole('button', { name: /添加节点/ }).waitFor();
+  assert.equal(await address.inputValue(), 'http://fixture-iris');
+  assert.deepEqual(configReads, ['/api/workspaces/commercial/comfy/config/read', '/api/comfy/config/read',
+    '/api/workspaces/chloe/comfy/config/read', '/api/workspaces/commercial/comfy/config/read']);
   await side.getByRole('button', { name: /返回/ }).click();
   await local.waitFor();
   assert.equal(await page.locator('vite-error-overlay').count(),0);

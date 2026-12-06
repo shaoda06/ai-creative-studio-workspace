@@ -12,7 +12,7 @@ interface Row extends SavedNode {
 }
 
 export function NodeEditor({ close, workspaceSelector, workspaceFeedback }: {
-  close: () => void; workspaceSelector?: ReactNode; workspaceFeedback?: ReactNode;
+  close: () => void; workspaceSelector?: (disabled: boolean) => ReactNode; workspaceFeedback?: ReactNode;
 }) {
   const api = useContext(TaskApiContext);
   const [config, setConfig] = useState<Config | null>(null);
@@ -95,7 +95,7 @@ export function NodeEditor({ close, workspaceSelector, workspaceFeedback }: {
     <header className="comfy-node-editor-heading">
       <button autoFocus disabled={saving} onClick={() => dirty ? setConfirmClose(true) : close()}>‹ 返回</button>
       <strong>节点编辑</strong>
-      {workspaceSelector && <div className="node-editor-workspace">{workspaceSelector}</div>}
+      {workspaceSelector && <div className="node-editor-workspace">{workspaceSelector(dirty || saving)}</div>}
     </header>
     <section className="comfy-node-editor node-editor-body" aria-label="节点编辑" data-node-config-unsaved={dirty || saving}>
       {workspaceFeedback}
