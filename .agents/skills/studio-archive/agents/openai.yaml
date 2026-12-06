@@ -1,4 +1,4 @@
 interface:
   display_name: "Studio 项目归档"
-  short_description: "统一管理三个工作区的项目归档标记、浏览分类及关联 Codex 对话"
-  default_prompt: "使用 $studio-archive 按本次指定的项目和原因执行归档或恢复，并核对相关 Codex 对话的处理结果。"
+  short_description: "管理子工作区及独立项目的归档、腾盘和恢复"
+  default_prompt: "使用 $studio-archive 按本次指定的项目、批次或资料范围，选择对应的归档、腾盘或恢复流程。"
