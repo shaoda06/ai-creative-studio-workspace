@@ -100,7 +100,9 @@ class Workspaces:
         return self.items[identity]
 
     def public(self):
-        return [space.public() for space in self.items.values()]
+        priority = {'nora': 0, 'commercial': 1, 'chloe': 2}
+        ordered = sorted(self.items, key=lambda identity: priority.get(identity, len(priority)))
+        return [self.items[identity].public() for identity in ordered]
 
 
 def scope_links(value, api, review_page=None):

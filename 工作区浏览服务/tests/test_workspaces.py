@@ -42,6 +42,23 @@ class WorkspaceTests(HttpTestCase):
         self.addCleanup(self.client.close)
         self.api = '/api/workspaces/commercial'
 
+    def test_workspace_list_orders_business_spaces_by_id(self):
+        runtime = self.spaces.get('nora').runtime.parents[1]
+        registered = []
+        for identity in ('extra-z', 'chloe', 'extra-a', 'commercial'):
+            root = self.root / identity
+            (root / 'projects').mkdir(parents=True)
+            registered.append({'id': identity, 'name': '自定义名称 ' + identity, 'path': str(root)})
+        (runtime / 'workspaces.json').write_text(json.dumps(registered), encoding='utf-8')
+        spaces = Workspaces(self.primary, runtime, self.spaces.get('nora').projects, 'test')
+
+        with patch.object(main.app.state, 'workspaces', spaces):
+            response = self.client.get('/api/workspaces')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([space['id'] for space in response.json()],
+                         ['nora', 'commercial', 'chloe', 'extra-z', 'extra-a'])
+
     def test_account_overview_uses_registered_root_and_reports_invalid_documents(self):
         self.spaces.get('commercial').view = 'chloe-commerce'
         fixture = Path(__file__).resolve().parent/'fixtures/chloe-overview/new'
