@@ -21,6 +21,7 @@
 /.agents/skills/video-use/
 /.agents/skills/ghost-editor/
 /.agents/skills/video-talkcraft/
+/.agents/skills/baidu-drive/
 
 # 总层综合资料留本地，仅保留目录用途说明。
 /综合资料/*
