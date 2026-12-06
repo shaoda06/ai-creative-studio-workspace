@@ -7,7 +7,7 @@ from urllib.parse import quote, unquote
 
 from backend.services.project_files import ProjectFiles
 from project_resources import resource_directory, resolve_file
-from workspace_project_index import ordered_projects, project_directories
+from workspace_project_index import has_nested_project_details, ordered_projects, project_directories
 
 
 @dataclass
@@ -32,10 +32,16 @@ class Workspace:
                 'projects': self.contexts() if self.project_layout == 'nested' else self.projects.discover()}
 
     def contexts(self):
-        return ordered_projects(self.root, project_directories(self.root, nested=True))
+        projects = ordered_projects(self.root, project_directories(self.root, nested=True))
+        for project in projects:
+            if not has_nested_project_details(self.root / project['id']):
+                project['detailsAvailable'] = False
+        return projects
 
     def select(self, name):
-        if self.project_layout != 'nested' or name not in {item['id'] for item in self.contexts()}:
+        if self.project_layout != 'nested' or name not in {
+            item['id'] for item in self.contexts() if item.get('detailsAvailable', True)
+        }:
             raise KeyError(name)
         root = self.root / name
         return replace(self, root=root, name=name, projects=ProjectFiles(root / 'projects'), context=name)

@@ -27,6 +27,7 @@ try {
     ].map(space => ({ ...space, projects: [
       { id: '进行中的项目', name: '进行中的项目' },
       ...space.reasons.map((reason, index) => ({ id: `归档项目${index + 1}`, name: `归档项目${index + 1}`,
+        ...(space.id === 'chloe' && index === 0 ? { detailsAvailable: false } : {}),
         archive: { status: 'archived', reason, archivedAt: '2026-11-08T12:00:00+08:00', restoredAt: '无' } })),
     ] }));
     let fail = false;
@@ -38,6 +39,7 @@ try {
       if (url === '/api/workspaces') return route.fulfill(fail ? { status: 409, json: { detail: '隔离项目：归档标记错误' } } : { json: spaces });
       if (/^\/api\/workspaces\/(nora|iris|chloe)\/project-index$/.test(url)) return route.fulfill({ json: { title: '项目总索引', html: `<p>${url.split('/')[3]} 隔离索引</p>` } });
       if (url === '/api/workspaces/iris/projects/归档项目1') return route.fulfill({ json: { name: '归档项目1', files: [] } });
+      if (url === '/api/workspaces/chloe/contexts/进行中的项目/account-overview') return route.fulfill({ json: { direction: {}, videos: [] } });
       unexpected.push(url);
       return route.fulfill({ status: 404, json: { detail: 'Unexpected fixture request' } });
     });
@@ -47,6 +49,8 @@ try {
       await page.waitForFunction(count => document.querySelectorAll('.project-card').length === count, 1);
       assert.equal(await page.locator('.project-card').count(), 1);
       assert.match(await page.locator('.project-card').innerText(), /01-进行中的项目/);
+      const active = space.id === 'nora' ? '/projects/进行中的项目' : `/spaces/${space.id}/${space.id === 'chloe' ? 'contexts' : 'projects'}/进行中的项目`;
+      assert.equal(decodeURIComponent(await page.locator('a.project-card').getAttribute('href')), '#' + active);
       await page.getByRole('button', { name: '已归档（2）', exact: true }).click();
       await page.waitForFunction(count => document.querySelectorAll('.project-card').length === count, 2);
       assert.equal(await page.locator('.project-card').count(), 2);
@@ -56,8 +60,14 @@ try {
       assert.equal(await page.locator('.project-card').count(), 1);
       assert.match(await page.locator('.project-card').innerText(), /01-归档项目1/);
       assert.ok((await page.locator('.project-card').innerText()).includes(space.reasons[0]));
-      const expected = space.id === 'nora' ? '/projects/归档项目1' : `/spaces/${space.id}/${space.id === 'chloe' ? 'contexts' : 'projects'}/归档项目1`;
-      assert.equal(decodeURIComponent(await page.locator('.project-card').getAttribute('href')), '#' + expected);
+      const archiveCard = page.locator('article.project-card');
+      assert.equal(await archiveCard.count(), 1);
+      assert.equal(await archiveCard.getAttribute('tabindex'), null);
+      assert.equal(await archiveCard.locator('a, button').count(), 0);
+      assert.doesNotMatch(await archiveCard.innerText(), /→/);
+      const archiveListUrl = page.url();
+      await archiveCard.click();
+      assert.equal(page.url(), archiveListUrl);
       await page.reload();
       await page.getByRole('combobox', { name: '归档原因', exact: true }).waitFor();
       await page.waitForFunction(count => document.querySelectorAll('.project-card').length === count, 1);
@@ -72,13 +82,17 @@ try {
       await page.screenshot({ path: path.join(screenshots, `${space.id}-${width}.png`) });
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     }
-    await page.goto(server.resolvedUrls.local[0] + '#/spaces/iris?archive=1');
-    await page.getByRole('link').filter({ hasText: '01-归档项目1' }).click();
+    await page.goto(server.resolvedUrls.local[0] + '#/spaces/iris/projects/' + encodeURIComponent('归档项目1'));
     await page.getByRole('combobox', { name: '切换项目', exact: true }).click();
     await page.getByRole('option', { name: /归档项目1.*已归档.*停止合作/ }).waitFor();
     assert.ok(await page.evaluate(() => [...document.querySelectorAll('[role="listbox"]:popover-open')].every(el => {
       const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1;
     })));
+    await page.keyboard.press('Escape');
+    await page.goto(server.resolvedUrls.local[0] + '#/spaces/chloe/contexts/' + encodeURIComponent('进行中的项目'));
+    await page.getByRole('combobox', { name: '切换项目', exact: true }).click();
+    await page.getByRole('option', { name: /归档项目2.*已归档.*停止运营/ }).waitFor();
+    assert.equal(await page.getByRole('option', { name: /归档项目1/ }).count(), 0);
     await page.keyboard.press('Escape');
     spaces[1].projects = [];
     await page.goto(server.resolvedUrls.local[0] + '#/spaces/iris');
@@ -96,5 +110,5 @@ try {
     assert.deepEqual(unexpected, []);
     await page.close();
   }
-  console.log('PASS: three spaces, archive reasons, refresh, routes, switcher badges, empty/error recovery and three desktop sizes. Screenshots: ' + screenshots);
+  console.log('PASS: three spaces, static archive cards, active links, archive reasons, refresh, switcher badges, empty/error recovery and three desktop sizes. Screenshots: ' + screenshots);
 } finally { await browser.close(); await server.close(); }

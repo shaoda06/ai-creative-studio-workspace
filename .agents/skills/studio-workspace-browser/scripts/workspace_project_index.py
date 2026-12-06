@@ -60,12 +60,17 @@ def read_index(root):
     return text, [name for _, name in index_entries(text)]
 
 
+def has_nested_project_details(project):
+    return (project / 'projects').is_dir() and (project / '综合资料').is_dir()
+
+
 def project_directories(root, *, nested=False):
     root = Path(root).resolve()
     return [p for p in sorted(root.iterdir()) if p.is_dir() and not p.name.startswith('.')
             and p.name != '综合资料' and p.resolve().parent == root and not (p / '.archived').is_file()
             and (not nested or (not p.is_symlink() and (p / 'README.md').is_file()
-                                and (p / 'projects').is_dir() and (p / '综合资料').is_dir()))]
+                                and (has_nested_project_details(p)
+                                     or read_archive(p).get('archive', {}).get('status') == 'archived')))]
 
 
 def ordered_projects(root, directories):

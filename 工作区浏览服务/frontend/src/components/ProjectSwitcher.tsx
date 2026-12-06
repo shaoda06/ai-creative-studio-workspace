@@ -16,7 +16,7 @@ export function ProjectSwitcher() {
   const projectSpaceId = scopedProject?.params.spaceId || (noraProject ? 'nora' : undefined);
   const space = projects.data?.find(item => item.id === projectSpaceId);
   const items = projectSpaceId
-    ? numberProjects(space?.projects || []).map(project => ({ value: spaceProjectPath(space!, project.id), label: `${String(project.number).padStart(2, '0')}-${project.name}`,
+    ? numberProjects(space?.projects || []).filter(project => project.detailsAvailable !== false).map(project => ({ value: spaceProjectPath(space!, project.id), label: `${String(project.number).padStart(2, '0')}-${project.name}`,
       badge: project.archive?.status === 'archived' ? `已归档 · ${project.archive.reason}` : undefined }))
     : (projects.data || []).map(space => ({ value: `/spaces/${space.id}`, label: space.name }));
   const label = projects.isPending ? (projectSpaceId ? '正在读取项目' : '正在读取工作区')

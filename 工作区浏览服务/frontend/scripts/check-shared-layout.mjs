@@ -101,6 +101,10 @@ try {
     const entryBottoms = await entryCards.evaluateAll(cards => cards.map(card => card.querySelector('p').getBoundingClientRect().bottom));
     assert.ok(Math.abs(entryBottoms[0] - entryBottoms[1]) <= 1, `${width}px / 展示页入口卡片贴底对齐`);
     await contained(entryCards.first(), `${width}px / 展示页入口卡片`);
+    const archivedEntries = showcase.getByRole('region', { name: '归档项目卡片', exact: true });
+    assert.equal(await archivedEntries.getByRole('article').count(), 2);
+    assert.equal(await archivedEntries.getByRole('link').count(), 0);
+    for (const entry of await archivedEntries.getByRole('article').all()) await contained(entry, `${width}px / 归档项目卡片`);
     const compactEntries = showcase.getByRole('region', { name: '紧凑入口卡片', exact: true }).getByRole('link');
     assert.deepEqual(await compactEntries.first().evaluate(el => {
       const style = getComputedStyle(el);

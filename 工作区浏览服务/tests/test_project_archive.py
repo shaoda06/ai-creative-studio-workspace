@@ -82,6 +82,29 @@ class ProjectArchiveTests(HttpTestCase):
             self.assertTrue(all('archive' not in project for project in space['projects']))
         self.assertEqual(read_archive(self.base / 'missing'), {})
 
+    def test_chloe_archive_remains_listed_with_only_readme(self):
+        cloud_only = self.chloe / '只留README的账号'
+        cloud_only.mkdir()
+        readme = cloud_only / 'README.md'
+        readme.write_text(ARCHIVED.replace('暂缓制作', '暂停运营'))
+        other = self.chloe / '普通资料'
+        other.mkdir()
+        (other / 'README.md').write_text('# 普通资料\n')
+
+        response = self.client.get('/api/workspaces')
+        self.assertEqual(response.status_code, 200, response.text)
+        projects = next(space['projects'] for space in response.json() if space['id'] == 'chloe')
+        self.assertEqual([item['id'] for item in projects], ['甲项目', cloud_only.name])
+        self.assertFalse(projects[1]['detailsAvailable'])
+        self.assertEqual(projects[1]['archive']['reason'], '暂停运营')
+        self.assertEqual(self.client.get(f'/api/workspaces/chloe/contexts/{cloud_only.name}/service').status_code, 404)
+
+        for name in ('projects', '综合资料'):
+            (cloud_only / name).mkdir()
+        projects = self.spaces.get('chloe').contexts()
+        self.assertNotIn('detailsAvailable', projects[1])
+        self.assertEqual(self.spaces.get('chloe').select(cloud_only.name).root, cloud_only.resolve())
+
     def test_invalid_labels_report_read_error_and_recover_after_edit(self):
         path = self.nora / 'projects/甲项目/README.md'
         for text in (ARCHIVED.replace('已归档', '制作完成'), ARCHIVED.replace('暂缓制作', '无'),

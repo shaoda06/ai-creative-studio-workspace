@@ -111,6 +111,12 @@ export function ShowcaseExamples({ category }: { category: string }) {
           {entryTitles.map(title => <EntryCard key={title} to="/" title={title} description="返回网站入口页" icon="▤" />)}
         </div> : <p className="muted">没有匹配的示例。</p>}</div>
       </ComponentExample>
+      <ComponentExample fullWidth title="归档项目卡片" rule="静态卡片显示项目名称和归档原因，无跳转箭头。" usage="工作区已归档项目列表">
+        <div className="grid">
+          <EntryCard title="01-已归档示例项目" description="已归档 · 暂缓制作" icon="▤" />
+          <EntryCard title="02-用于检查项目名称换行和归档原因对齐的示例项目" description="已归档 · 已完成" icon="▤" />
+        </div>
+      </ComponentExample>
       <ComponentExample fullWidth title="紧凑入口卡片" rule="上下内边距18px，两行间距6px；整卡点击与默认入口相同。长标题可换行，说明与箭头仍贴底。" usage="Chloe成片与发布列表">
         <div className="grid">
           <EntryCard compact to="/" title="V001 · 示例作品" description="制作中 · 成片目录内 1 个视频" />
