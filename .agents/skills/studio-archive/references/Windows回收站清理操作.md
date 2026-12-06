@@ -1,156 +1,99 @@
 # Windows 回收站清理操作
 
-用于本地 Windows 交互式会话中，已确认清理范围的归档资料。普通删除受只读属性或工具故障影响时，可使用 Windows 原生回收站操作；也可在用户已说明的清理方案中直接采用。归档授权、备份条件及完成判据统一见 [SKILL 的清理授权与执行结果](../SKILL.md#清理授权与执行结果)。本说明不授予删除权限，删除动作或目标被明确禁止、或权限不足时停止，不以更换执行方式绕过；仅工具不可用或某种调用形式不受支持时，在动作本身获准的范围内选择可用方式。
+Windows 本地交互式会话中，需要回收站备选方案时读取。清理授权、备份条件、依赖与完成判据统一按 [SKILL 的清理授权与执行结果](../SKILL.md#清理授权与执行结果)；本说明只维护 Windows 调用和接续方法。操作实现唯一维护在 [windows_recycle_cleanup.ps1](../scripts/windows_recycle_cleanup.ps1)，不复制脚本正文另行修改。
 
-## 先判断能否接续
+## 环境和适用范围
 
-- 区分只读属性、在用文件、权限不足、路径失效及命令调用错误。占用或在用依赖未解决时保留；不自动停止其他任务、取得所有权、修改 ACL、关闭安全检查或添加强制删除参数。
-- 使用本机当前用户的真实绝对路径，核实批准范围、保留项及目录中的链接。存在符号链接、目录联接或其他重解析点时先单独核对，不递归进入链接目标。硬链接可影响实际释放量，不改用逻辑容量报告腾盘。
-- 备份核对必须返回业务成功并覆盖当前版本。先检查核对结果，再顺序清理；返回失败、超时或未知时停止后续清理。每个代码块确认成功后才运行下一个，不把所有步骤无条件串接执行。
-- 首次运行记录原位置和清单，移动后保留实际回收站条目定位信息；记录放在待删对象之外。跨会话接续从现有记录开始，不覆盖原记录再重做移动。
-- 以下示例对单个已确认文件或目录操作。多对象逐项处理并保存各自记录。子工作区项目保留根目录和 README；不得把项目根目录整体传入删除。独立项目只有在整目录均获确认且无保留项时才可整体处理。
+- 使用 PowerShell 7、当前用户的 Windows Shell 回收站及系统自带 `Microsoft.VisualBasic.FileIO.FileSystem`。不修改文件只读属性，不自动提升权限、停止其他任务或更改安全设置。
+- 参数只接受本地磁盘绝对路径。网络路径、非交互服务、明确禁止的删除动作不套用本例。回收站配套元信息仅处理脚本能核实的 v2 结构；不识别或身份不符时停止，改用 Windows 回收站界面核对本批条目。
+- 子工作区项目保留根目录和 README，只将已确认的子目录或文件作为目标。独立项目只有整目录均获确认且无保留项时才可整体处理。多对象逐项调用，每个对象使用独立接续记录。
+- 脚本只操作指定目标、对应回收站条目及其配套元信息，不使用清空整个回收站的命令。用户只授权移动时，完成 Recycle 后停止。
 
-## 1. 准备变量
+## 参数与只读预览
 
-在实际所属工作区执行，先替换以下三个绝对路径。`receiptPath` 放在项目目录外，后续将必要字段写入项目现行 README 或独立项目的原归档对话；它不另立一套归档台账。
+在实际工作区根目录调用；替换示例中的三个对象路径。命令路径相对工作区，所有业务参数为绝对路径。
 
 ```powershell
+$cleanup = Join-Path (Get-Location) '.agents/skills/studio-archive/scripts/windows_recycle_cleanup.ps1'
 $approvedRoot = 'D:\制作工作区\项目示例'
 $targetPath = Join-Path $approvedRoot '资源'
 $receiptPath = 'D:\归档操作记录\本批回收站.json'
+Get-Help $cleanup -Full
+pwsh -NoProfile -File $cleanup -Action Inspect -ApprovedRoot $approvedRoot -LiteralPath $targetPath -ReceiptPath $receiptPath
 ```
 
-## 2. 只读预览
+| 参数 | 含义和默认值 |
+| --- | --- |
+| `Action` | `Inspect`（默认）只读；`Recycle` 移入或接续；`Purge` 精确永久清理 |
+| `ApprovedRoot` | 本次明确确认的范围根，不从操作记录推断授权，不能是整盘根目录 |
+| `LiteralPath` | 首次 Inspect/Recycle 的文件或目录绝对路径；接续已有记录可省略，提供时必须与原对象一致 |
+| `ReceiptPath` | 项目外、本对象专用的临时 JSON；重复调用用于接续同一对象，不作新任务覆盖 |
+| `Execute` | 默认关闭；只有 Recycle/Purge 显式提供此开关才实际操作；Inspect 始终只读 |
 
-本段不移动或删除。核对输出与已确认范围完全相符；若用户只允许移入回收站，后续只执行第 3 步。
+输出为 JSON。Inspect/无 Execute 的调用不写记录或移动文件；输出原位置、状态及可检查的文件清单。实际操作输出接续记录；异常或非零退出码表示需要核对实际状态，不能直接串接后续删除。字节字段单位为字节，`null` 表示缺少该轮实测，不是 0。
+
+关键输出字段：
+
+| 字段 | 读取方式 |
+| --- | --- |
+| `execute=false` | 只读计划，不代表已移动或清理 |
+| `phase` | prepared 为待核实，recycled 为已核实移动，purged 为该条目已清理；不直接代表项目腾盘完成 |
+| `originalPath`、`dataPath`、`metadataPath` | 原位置和已观测的本批条目定位信息；后两者在核实移动后才齐全 |
+| `inventory` | 每个对象的相对路径、类型、文件长度、修改时间和内容摘要；按 kind=file 统计文件数及 length 总和，不能由此推算实际释放量 |
+| `moveReleasedBytes`、`purgeReleasedBytes` | 对应操作轮次的实测净增；null 为该轮无法追溯 |
+| `moveMeasurementIncomplete`、`purgeMeasurementIncomplete` | 为 true 时须说明测量缺失，不把该轮报告为完整实测 |
+| `priorEntries`、`metadataCreatedUtcTicks` | 接续身份依据，保留原值，不用当前条目重新生成后覆盖旧依据 |
+
+脚本核对相对路径、对象类型、文件长度、最后修改时间及文件 SHA-256，内容或版本变化时停止；摘要用于识别保留原大小和修改时间的内容替换。清单核对不代替归档包覆盖范围和业务版本核对；Agent 仍须先检查备份工具的业务结果，再顺序调用本脚本。
+
+## 移入回收站
+
+先核对预览、用户确认及有效备份，随后执行：
 
 ```powershell
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName Microsoft.VisualBasic
-$rootPath = [IO.Path]::GetFullPath($approvedRoot).TrimEnd('\')
-$originalPath = [IO.Path]::GetFullPath($targetPath).TrimEnd('\')
-if ($rootPath -eq [IO.Path]::GetPathRoot($rootPath).TrimEnd('\')) { throw '批准范围不能是整盘根目录' }
-if ($originalPath -ne $rootPath -and !$originalPath.StartsWith($rootPath+'\', [StringComparison]::OrdinalIgnoreCase)) { throw '目标超出批准范围' }
-if ([IO.Path]::GetFullPath($receiptPath).StartsWith($rootPath+'\', [StringComparison]::OrdinalIgnoreCase)) { throw '操作记录必须放在项目外' }
-if (Test-Path -LiteralPath $receiptPath) { throw '已有操作记录：先核对接续状态，不覆盖重做' }
-$target = Get-Item -LiteralPath $originalPath -Force
-$walk = $target
-while ($null -ne $walk) {
-    if ($walk.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw '目标或其上级包含重解析点，先单独核对' }
-    $walk = if ($walk -is [IO.DirectoryInfo]) { $walk.Parent } else { $walk.Directory }
-}
-$children = if ($target.PSIsContainer) { @(Get-ChildItem -LiteralPath $originalPath -Recurse -Force) } else { @($target) }
-if ($children | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }) { throw '目标内部含重解析点，先单独核对' }
-$files = @($children | Where-Object { !$_.PSIsContainer })
-$logicalBytes = [long](($files | Measure-Object Length -Sum).Sum)
-[pscustomobject]@{ originalPath=$originalPath; isDirectory=$target.PSIsContainer; fileCount=$files.Count; logicalBytes=$logicalBytes }
+pwsh -NoProfile -File $cleanup -Action Recycle -ApprovedRoot $approvedRoot -LiteralPath $targetPath -ReceiptPath $receiptPath -Execute
 ```
 
-## 3. 移入并核对回收站
+首次实际调用先保存 `prepared` 记录，再执行原生回收移动。它保存的移动前回收站标识只涉及同一原位置，不收集其他条目的记录。移动后按真实条目和文件清单核实，成功才记为 `recycled`。取消、无法回收或移动失败时保留记录，不自行同意永久删除。
 
-仅在本次用户确认及备份核对有效时执行。使用 `Microsoft.VisualBasic.FileIO.FileSystem` 的回收站选项，不修改只读属性。API 不可用、用户取消、系统提示无法回收或移动失败时，保存错误与实际状态，不自行同意扩大为永久删除。
+同一原位置已有旧回收条目时，以本次移动前后的真实标识区分。数量、身份或内容不能唯一核实时停止，不选择“同名的第一个”。
+
+## 永久清理本批条目
+
+仅在原确认范围包含此步、当前备份核对成功且依赖条件仍有效时执行：
 
 ```powershell
-$shell = New-Object -ComObject Shell.Application
-$priorEntries = @($shell.Namespace(10).Items() | ForEach-Object { $_.Path })
-$drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($originalPath))
-$freeBefore = $drive.AvailableFreeSpace
-$receipt = @{ phase='prepared'; originalPath=$originalPath; isDirectory=[bool]$target.PSIsContainer; fileCount=$files.Count; logicalBytes=$logicalBytes; recordedAt=[DateTimeOffset]::Now.ToString('o'); priorEntries=$priorEntries }
-[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($receiptPath))) | Out-Null
-$receipt | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $receiptPath -Encoding utf8
-if ($target.PSIsContainer) {
-    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($originalPath, 'OnlyErrorDialogs', 'SendToRecycleBin', 'ThrowException')
-} else {
-    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($originalPath, 'OnlyErrorDialogs', 'SendToRecycleBin', 'ThrowException')
-}
-$sourceParent = [IO.Path]::GetDirectoryName($originalPath)
-$sourceName = [IO.Path]::GetFileName($originalPath)
-$matches = @((New-Object -ComObject Shell.Application).Namespace(10).Items() | Where-Object {
-    $_.ExtendedProperty('System.Recycle.DeletedFrom') -eq $sourceParent -and
-    $_.ExtendedProperty('System.FileName') -eq $sourceName -and $priorEntries -notcontains $_.Path
-})
-if ((Test-Path -LiteralPath $originalPath) -or $matches.Count -ne 1) { throw '移动结果未核实：保留 prepared 记录，检查实际状态，不重做或继续删除' }
-$dataPath = $matches[0].Path
-$dataName = [IO.Path]::GetFileName($dataPath)
-if ($dataName -notmatch '^\$R.+') { throw '回收站存储结构不适用本例，改用 Windows 回收站界面核对' }
-# 仅从已观测条目寻找相同标识的配套元信息，不猜测其他条目的路径。
-$metadataPath = Join-Path ([IO.Path]::GetDirectoryName($dataPath)) ('$I'+$dataName.Substring(2))
-$metadata = Get-Item -LiteralPath $metadataPath -Force
-$movedFiles = if ($target.PSIsContainer) { @(Get-ChildItem -LiteralPath $dataPath -Recurse -Force -File) } else { @(Get-Item -LiteralPath $dataPath -Force) }
-if ($movedFiles.Count -ne $files.Count -or [long](($movedFiles | Measure-Object Length -Sum).Sum) -ne $logicalBytes) { throw '回收站内容核对不一致，保留现状' }
-$receipt.phase='recycled'; $receipt.dataPath=$dataPath; $receipt.metadataPath=$metadataPath
-$receipt.metadataCreatedUtcTicks=$metadata.CreationTimeUtc.Ticks
-$receipt.moveReleasedBytes=([IO.DriveInfo]::new($drive.Name).AvailableFreeSpace-$freeBefore)
-$receipt | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $receiptPath -Encoding utf8
-$receipt | Select-Object originalPath,dataPath,fileCount,logicalBytes,moveReleasedBytes
+pwsh -NoProfile -File $cleanup -Action Purge -ApprovedRoot $approvedRoot -ReceiptPath $receiptPath
+pwsh -NoProfile -File $cleanup -Action Purge -ApprovedRoot $approvedRoot -ReceiptPath $receiptPath -Execute
 ```
 
-回收移动的空间差值照实记录，不能据此填腾盘完成。`prepared` 记录表示尚未确认移动结果；用原位置、移动前条目标识及新条目核实后补齐记录，不能直接进入永久清理。
+首行只读，次行实际操作；先检查首行结果。脚本核实当前用户和磁盘、原位置、配套元信息身份及内容清单，再删除本批数据与配套元信息。它不会仅因数据目录消失就认定整个条目已清理。
 
-## 4. 仅永久清理本批对应条目
+使用桌面时，可在 Windows 回收站界面按记录选中同一批对象执行“删除”，不要点击整个回收站的“清空”；操作后仍核对同一条目的实际结果。任一方式遇到明确权限或安全拒绝时停止，按主技能记录未完成范围。
 
-用户确认已覆盖此步、且刚刚复核备份成功后，才执行。也可在 Windows 回收站界面中，按记录中的原位置及条目标识选中本批对象后执行“删除”；核对实际结果，不点击整个回收站的“清空”。没有可用桌面控制时，下面的原生文件操作仅用于当前用户、本地磁盘上已核实的条目。
+## 中断、重试和跨会话接续
 
-本例识别 Windows 回收站 v2 的配套元信息，再调用 Windows 原生删除方法。结构不识别或身份核对失败时停止，改用 Windows 回收站界面；不扫描删除其他 `$R`/`$I` 文件，不把单删数据目录视为完整条目已清理。数据已删但元信息未删的中断，可用同一记录核对后仅补清理配套元信息。
+先从唯一归档记录找到 ReceiptPath，读取现有记录及原确认范围，重新核对备份和依赖。不要删除旧 JSON 以重跑首次操作。旧版或人工记录缺少清单、内容摘要等字段时，不按当前回收站内容补写为已核实版本；从原归档记录和 Windows 界面核实后接续。常用只读与接续命令：
 
 ```powershell
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName Microsoft.VisualBasic
-$receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
-if ($receipt.phase -ne 'recycled') { throw '只接续已核实的 recycled 记录；完成或 prepared 状态先检查实际结果' }
-$rootPath = [IO.Path]::GetFullPath($approvedRoot).TrimEnd('\')
-$originalPath = [IO.Path]::GetFullPath($receipt.originalPath).TrimEnd('\')
-if ($originalPath -ne $rootPath -and !$originalPath.StartsWith($rootPath+'\', [StringComparison]::OrdinalIgnoreCase)) { throw '原位置超出本次批准范围' }
-if (Test-Path -LiteralPath $originalPath) { throw '原位置重新出现资料，先重新核对版本和范围' }
-$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$expectedParent = Join-Path ([IO.Path]::GetPathRoot($originalPath)) ('$RECYCLE.BIN\'+$sid)
-$dataPath = [IO.Path]::GetFullPath($receipt.dataPath)
-$dataName = [IO.Path]::GetFileName($dataPath)
-if ([IO.Path]::GetDirectoryName($dataPath) -ne $expectedParent -or $dataName -notmatch '^\$R.+') { throw '条目不属于预期磁盘与当前用户回收站' }
-$metadataPath = Join-Path $expectedParent ('$I'+$dataName.Substring(2))
-if ($metadataPath -ne $receipt.metadataPath) { throw '配套元信息路径不一致' }
-$metadata = Get-Item -LiteralPath $metadataPath -Force
-if (($metadata.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $metadata.CreationTimeUtc.Ticks -ne $receipt.metadataCreatedUtcTicks) { throw '元信息身份发生变化' }
-$walk=$metadata.Directory
-while ($null -ne $walk) {
-    if ($walk.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw '回收站上级包含重解析点，先单独核对' }
-    $walk=$walk.Parent
-}
-$reader = [IO.BinaryReader]::new([IO.File]::OpenRead($metadataPath))
-try {
-    $version=$reader.ReadInt64(); $null=$reader.ReadInt64(); $null=$reader.ReadInt64()
-    if ($version -eq 2) { $chars=$reader.ReadInt32(); if ($chars -lt 1 -or $chars -gt 32768 -or $chars*2 -gt $reader.BaseStream.Length-$reader.BaseStream.Position) { throw '元信息路径长度无效' }; $pathBytes=$reader.ReadBytes($chars*2) }
-    else { throw '不支持的回收站元信息结构，改用 Windows 界面' }
-    $recordedOriginal=[Text.Encoding]::Unicode.GetString($pathBytes).TrimEnd([char]0)
-    if ([IO.Path]::GetFullPath($recordedOriginal).TrimEnd('\') -ne $originalPath) { throw '元信息原位置不一致' }
-} finally { $reader.Dispose() }
-if (Test-Path -LiteralPath $dataPath) {
-    $data=Get-Item -LiteralPath $dataPath -Force
-    $tree=if ($data.PSIsContainer) { @($data)+@(Get-ChildItem -LiteralPath $dataPath -Recurse -Force) } else { @($data) }
-    if ($tree | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }) { throw '回收条目含重解析点，先单独核对' }
-    $currentFiles=@($tree | Where-Object { !$_.PSIsContainer })
-    if ($currentFiles.Count -ne $receipt.fileCount -or [long](($currentFiles | Measure-Object Length -Sum).Sum) -ne $receipt.logicalBytes) { throw '回收站内容数量或大小发生变化' }
-}
-$freeBefore=([IO.DriveInfo]::new([IO.Path]::GetPathRoot($originalPath))).AvailableFreeSpace
-if (Test-Path -LiteralPath $dataPath) {
-    if ($receipt.isDirectory) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($dataPath, 'OnlyErrorDialogs', 'DeletePermanently', 'ThrowException') }
-    else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($dataPath, 'OnlyErrorDialogs', 'DeletePermanently', 'ThrowException') }
-}
-[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($metadataPath, 'OnlyErrorDialogs', 'DeletePermanently', 'ThrowException')
-if ((Test-Path -LiteralPath $dataPath) -or (Test-Path -LiteralPath $metadataPath)) { throw '本批条目尚未清理完' }
-$remaining=@((New-Object -ComObject Shell.Application).Namespace(10).Items() | Where-Object { $_.Path -eq $dataPath })
-if ($remaining.Count -ne 0) { throw '回收站仍返回本批条目，核对后再记完成' }
-$receipt.phase='purged'
-$receipt | Add-Member -NotePropertyName purgeReleasedBytes -NotePropertyValue (([IO.DriveInfo]::new([IO.Path]::GetPathRoot($originalPath))).AvailableFreeSpace-$freeBefore)
-$receipt | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $receiptPath -Encoding utf8
-$receipt | Select-Object originalPath,phase,purgeReleasedBytes
+pwsh -NoProfile -File $cleanup -Action Inspect -ApprovedRoot $approvedRoot -ReceiptPath $receiptPath
+pwsh -NoProfile -File $cleanup -Action Recycle -ApprovedRoot $approvedRoot -ReceiptPath $receiptPath -Execute
 ```
 
-## 5. 记录和收尾
+第二行仅用于下表允许的 Recycle 接续；不能对所有状态无条件串接执行。
 
-- 把实际原位置、条目标识、数量及大小、移动与永久清理的结果、失败后剩余对象、同盘空间测量、确认范围和恢复入口补回原归档记录。复工仍按登记的网盘包取回，回收站不代替归档备份。
-- 核实其他回收站条目未被本次操作处理。只清理本批对应条目及其已验证的配套元信息，不能为了剩余空间或清除旧提示扩大到其他条目。
-- 移动和永久清理分次进行时分别记录实测值，再按同一次清理汇总；上传临时包及验证副本的空间单独记录。中断导致某轮缺少测量时，注明该部分无法追溯，不用逻辑容量补造实测数。完成记录按 SKILL 填写，不能仅依据原目录为空判定全部腾盘完成。
-- 所有结果写回并核实后，清理已用完的本次操作临时记录及测试副本，保留仍需接续的记录。中断或失败时先核对 `phase`、原位置、数据条目及配套元信息，再补做未完成的已授权动作。
+| 现有状态或实际结果 | 处理 |
+| --- | --- |
+| `prepared`，原对象仍在且无本次新增回收条目 | 按现有清单核对版本，Recycle 可重试原移动；不覆盖旧清单或旧标识 |
+| `prepared`，原位置已无资料且唯一新增条目可核实 | Recycle 仅补核实移动结果并写回 recycled，不重复移动；缺失的移动测量记未知 |
+| `recycled`，数据和配套元信息完整 | Recycle 只核对；Purge 可按授权清理，其他条目保留 |
+| `recycled`，仅数据已删、配套元信息仍在 | Purge 核实同一元信息后仅补清理它；已缺失的数据删除测量记明不完整 |
+| `recycled`，数据与元信息均已无，状态尚未写回 | Purge 核实该条目已无后仅补完成记录，不再删除；缺失实测不补造 |
+| `purged`，对应条目仍不存在 | 重复调用只核对完成结果，不重复计量或删除 |
+| 原位置重新出现资料、记录对象不符、条目身份变化或数据在而元信息缺失 | 停止，核对版本、范围与实际状态，不按旧记录继续删除 |
 
-接口：[Windows 原生目录删除与回收站选项](https://learn.microsoft.com/en-us/dotnet/api/microsoft.visualbasic.fileio.filesystem.deletedirectory)、[文件删除](https://learn.microsoft.com/en-us/dotnet/api/microsoft.visualbasic.fileio.filesystem.deletefile)。非交互服务、网络路径或没有上述能力的环境不套用本例，保留未完成状态并选择当前可用的受支持方式。
+JSON 是操作接续凭据，不是第二份项目管理状态。按主技能把原位置、实际条目标识、清单、确认范围、备份入口、接续记录位置及结果写回原归档入口。`prepared` / `recycled` 时保留 JSON 供接续；核实永久清理或恢复完成、必要结果写回后，才清理已用完的临时记录。
+
+`purged` 只代表本对象条目已清理。项目腾盘完成与网页登记仍按 SKILL 判定；测量不完整时说明已测部分与缺失限制，不把逻辑容量、未知值或目录为空写成完整腾盘实测。上传临时包及测试副本的空间单独记录。
+
+接口依据：[Windows 原生目录回收/删除](https://learn.microsoft.com/en-us/dotnet/api/microsoft.visualbasic.fileio.filesystem.deletedirectory)、[文件回收/删除](https://learn.microsoft.com/en-us/dotnet/api/microsoft.visualbasic.fileio.filesystem.deletefile)。
