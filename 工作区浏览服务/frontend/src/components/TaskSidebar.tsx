@@ -34,13 +34,16 @@ export function TaskSidebar({ spaceId = 'nora' }: { spaceId?: string }) {
   const spaces = useQuery({ queryKey: ['workspaces'], queryFn: () => get<WorkspaceSpace[]>('/api/workspaces'), refetchInterval: 5000 });
   useEffect(() => { if (!open && !document.querySelector('[data-node-config-unsaved="true"]')) setSelected(routeSpace); }, [routeSpace, open]);
   const api = selected === 'nora' ? '/api' : `/api/workspaces/${selected}`;
-  const controls = (disabled: boolean) => <><div className="comfy-node-heading"><TabSelect label="节点配置所属空间" size="compact" disabled={disabled} selected={selected} onChange={setSelected}
-    items={(spaces.data || []).map(space => ({ value: space.id, label: space.name }))} /></div>
-    <Result loading={false} error={spaces.error} retry={spaces.refetch} retrying={spaces.isFetching} /></>;
-  return <TaskApiContext.Provider value={api}><ScopedTaskSidebar key={api} open={open} setOpen={setOpen} controls={controls} /></TaskApiContext.Provider>;
+  const workspaceSelector = (disabled: boolean) => <TabSelect label="节点配置所属空间" size="compact" disabled={disabled} selected={selected} onChange={setSelected}
+    items={(spaces.data || []).map(space => ({ value: space.id, label: space.name }))} />;
+  return <TaskApiContext.Provider value={api}><ScopedTaskSidebar key={api} open={open} setOpen={setOpen}
+    workspaceSelector={workspaceSelector}
+    workspaceFeedback={<Result loading={false} error={spaces.error} retry={spaces.refetch} retrying={spaces.isFetching} />} /></TaskApiContext.Provider>;
 }
 
-function ScopedTaskSidebar({ open, setOpen, controls }: { open: boolean; setOpen: (value: boolean) => void; controls: (disabled: boolean) => ReactNode }) {
+function ScopedTaskSidebar({ open, setOpen, workspaceSelector, workspaceFeedback }: {
+  open: boolean; setOpen: (value: boolean) => void; workspaceSelector: (disabled: boolean) => ReactNode; workspaceFeedback: ReactNode;
+}) {
   const api = useContext(TaskApiContext);
   const notify = useNotify();
   const sidebar = useRef<HTMLElement>(null);
@@ -258,14 +261,15 @@ function ScopedTaskSidebar({ open, setOpen, controls }: { open: boolean; setOpen
         </span>
       </span></button>
     <div id="comfy-task-list" className="comfy-task-content" data-view={editingNodes ? 'nodes' : 'tasks'} hidden={!open}>
-      <div>{editingNodes ? controls(busy || dragToken.current !== null) : <div className="comfy-node-heading"><strong>全部工作区任务</strong></div>}{!editingNodes && <>
+      {editingNodes ? <NodeEditor close={() => setEditingNodes(false)}
+        workspaceSelector={workspaceSelector(busy || dragToken.current !== null)} workspaceFeedback={workspaceFeedback} /> : <>
+      <div><div className="comfy-node-heading"><strong>全部工作区任务</strong></div>
       <div className="comfy-node-heading"><UnderlineTabs scrollable label="远端节点" selected={selectedNode?.url || ''} disabled={busy || dragToken.current !== null}
         onChange={url => setSelectedUrl(url)} items={nodes.map(node => ({ value: node.url, label: node.name,
           tooltip: connection === 'connected' ? nodeConnectionLabels[node.connection] : '等待后台连接恢复',
           icon: <span className="comfy-node-dot" data-connection={connection === 'connected' ? node.connection : 'connecting'} aria-hidden="true" /> }))} /><button className="comfy-node-edit" disabled={busy || dragToken.current !== null}
         onClick={() => setEditingNodes(true)}>编辑</button></div>
-      </>}</div>
-      {editingNodes ? <NodeEditor close={() => setEditingNodes(false)} /> : <>
+      </div>
       <section className="comfy-queue" aria-label="远端队列">
       <div className="comfy-task-heading"><strong>远端</strong>
       <div className="comfy-node-counts" aria-label="当前节点任务数量">
