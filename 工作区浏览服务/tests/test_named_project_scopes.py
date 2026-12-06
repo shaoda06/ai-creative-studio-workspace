@@ -46,7 +46,9 @@ class NamedProjectTests(HttpTestCase):
             self.assertEqual(models.json()[0]['name'], '甲模特' if i == 0 else '乙模特')
             paged = self.client.get(api + '/shared-models', params={'page': 1})
             self.assertEqual(paged.status_code, 200, paged.text)
-            self.assertEqual(paged.json()['items'], models.json())
+            self.assertEqual(paged.json()['items'], [
+                {**model, 'adoptionCount': 0} for model in models.json()
+            ])
             self.assertEqual(self.client.get(api + '/production-videos').status_code, 200)
             self.assertEqual(self.client.get(api + '/projects/V001-同名视频').status_code, 200)
             self.assertEqual(self.client.get(api + '/account-overview').status_code, 200)
