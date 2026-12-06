@@ -97,6 +97,7 @@ class ProjectArchiveTests(HttpTestCase):
         self.assertEqual([item['id'] for item in projects], ['甲项目', cloud_only.name])
         self.assertFalse(projects[1]['detailsAvailable'])
         self.assertEqual(projects[1]['archive']['reason'], '暂停运营')
+        self.assertNotIn('diskCleanup', projects[1]['archive'])
         self.assertEqual(self.client.get(f'/api/workspaces/chloe/contexts/{cloud_only.name}/service').status_code, 404)
 
         for name in ('projects', '综合资料'):
@@ -104,6 +105,36 @@ class ProjectArchiveTests(HttpTestCase):
         projects = self.spaces.get('chloe').contexts()
         self.assertNotIn('detailsAvailable', projects[1])
         self.assertEqual(self.spaces.get('chloe').select(cloud_only.name).root, cloud_only.resolve())
+
+    def test_three_spaces_read_current_disk_cleanup_and_registered_archive_path(self):
+        paths = [self.nora / 'projects/甲项目', self.iris / 'projects/甲项目', self.account]
+        cloud_path = '我的应用数据/bdpan/Codex项目归档/示例电脑/示例工作区/甲项目/甲项目-20261108-115000.tar.gz'
+        cleanup_notes = [
+            '按用户确认，原项目目录仅保留现行 README，清理其余已备份的本地文件。清理前后同一磁盘的可用空间净增 3,221,225,472 字节。',
+            '本机项目腾盘已完成。查看同一磁盘，实测净增 3,221,225,472 字节。',
+            '本地腾盘已完成。实测净增 3,221,225,472 字节。',
+        ]
+        for path, prefix, cleanup in zip(paths, ('现行百度网盘归档包为', '已验证的现行归档包为', '现行百度网盘归档包为'), cleanup_notes):
+            readme = path / 'README.md'
+            readme.write_text(readme.read_text() + '\n' + ARCHIVED
+                              + f'- 2026-11-08T11:50:00+08:00：{prefix} `{cloud_path}`，大小 123 字节。\n'
+                              + '- 2026-11-08T11:55:00+08:00：腾盘清理尚未完成，实测净增 1 字节。\n'
+                              + f'- 2026-11-08T12:10:00+08:00：{cleanup}\n'
+                              + '- 2026-11-08T11:54:00+08:00：现行百度网盘归档包为 `我的应用数据/bdpan/示例旧路径.zip`。\n')
+        response = self.client.get('/api/workspaces')
+        self.assertEqual(response.status_code, 200, response.text)
+        for space in response.json():
+            project = next(p for p in space['projects'] if p['id'] == '甲项目')
+            self.assertEqual(project['archive']['diskCleanup'], {'releasedBytes': 3221225472, 'restorePath': cloud_path})
+
+    def test_rearchive_keeps_previous_cleanup_out_of_current_archive(self):
+        readme = self.nora / 'projects/甲项目/README.md'
+        readme.write_text(ARCHIVED.replace('2026-11-08T12:00:00+08:00', '2026-11-08T14:00:00+08:00')
+                          .replace('最近恢复时间：无', '最近恢复时间：2026-11-08T13:00:00+08:00')
+                          + '- 2026-11-08T04:30:00+00:00：本地腾盘已完成。实测净增 20 字节。\n')
+        self.assertNotIn('diskCleanup', read_archive(readme.parent)['archive'])
+        readme.write_text(readme.read_text() + '- 2026-11-08T06:30:00+00:00：本地腾盘已完成。实测净增 0 字节。\n')
+        self.assertEqual(read_archive(readme.parent)['archive']['diskCleanup'], {'releasedBytes': 0, 'restorePath': ''})
 
     def test_invalid_labels_report_read_error_and_recover_after_edit(self):
         path = self.nora / 'projects/甲项目/README.md'

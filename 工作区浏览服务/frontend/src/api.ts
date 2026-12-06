@@ -59,7 +59,10 @@ export function searchTree(items: FileItem[], search: string): FileItem[] {
   });
 }
 
-export interface ProjectArchive { status: 'active' | 'archived'; reason: string; archivedAt: string; restoredAt: string }
+export interface ProjectArchive {
+  status: 'active' | 'archived'; reason: string; archivedAt: string; restoredAt: string;
+  diskCleanup?: { releasedBytes: number; restorePath: string };
+}
 export interface WorkspaceSpace { project_layout?: 'flat' | 'nested'; id: string; name: string; view: 'serial-drama' | 'iris-commercial' | 'chloe-commerce' | 'files'; projects: { id: string; name: string; archive?: ProjectArchive; detailsAvailable?: boolean }[] }
 export function numberProjects(projects: WorkspaceSpace['projects']) {
   const counts = { active: 0, archived: 0 };

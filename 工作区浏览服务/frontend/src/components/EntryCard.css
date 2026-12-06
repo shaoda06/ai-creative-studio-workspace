@@ -1,3 +1,7 @@
 .project-card.project-card-compact{padding:18px 23px;gap:6px}
 .project-card-compact h3{margin:0}
 .project-card-compact p{margin:0;margin-top:auto}
+.entry-card-details{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 12px;margin:0;font-size:13px;line-height:1.6}
+.entry-card-details dt{color:var(--muted)}
+.entry-card-details dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.entry-card-path{grid-column:1/-1}

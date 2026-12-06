@@ -1,9 +1,49 @@
 """Read the shared workspace project-list format without business writes."""
+from datetime import datetime, timezone
 from pathlib import Path
 import re
 
 
 INDEX_NAME = "项目总索引.md"
+ARCHIVE_NOTE = re.compile(r'^- (\d{4}-\d{2}-\d{2}T[^：\n]+)：([^\n]+)$', re.MULTILINE)
+RECOVERY_PACKAGE = re.compile(r'^(?:现行百度网盘归档包为|已验证的现行归档包为) `(我的应用数据/bdpan/[^`]+\.tar\.gz)`')
+CLEANUP_COMPLETE = re.compile(
+    r'^(?:本机项目腾盘已完成。|本地腾盘已完成。|按用户确认，原项目目录仅保留现行 README，清理其余已备份的本地文件。)'
+    r'.*?(?:实测净增|可用空间净增) (-?\d[\d,]*) 字节')
+MIN_ARCHIVE_TIME = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def archive_time(value):
+    try:
+        timestamp = datetime.fromisoformat(value)
+    except ValueError:
+        return MIN_ARCHIVE_TIME
+    return timestamp if timestamp.tzinfo is not None else MIN_ARCHIVE_TIME
+
+
+def read_disk_cleanup(text, archive):
+    current_since = max(archive_time(archive['archivedAt']), archive_time(archive['restoredAt']))
+    latest_package = MIN_ARCHIVE_TIME
+    latest_cleanup = MIN_ARCHIVE_TIME
+    restore_path = ''
+    released_bytes = None
+    for date, note in ARCHIVE_NOTE.findall(text):
+        package = RECOVERY_PACKAGE.match(note)
+        completed = CLEANUP_COMPLETE.match(note)
+        if not (package or completed):
+            continue
+        timestamp = archive_time(date)
+        if timestamp == MIN_ARCHIVE_TIME:
+            continue
+        if package and timestamp >= latest_package:
+            latest_package = timestamp
+            restore_path = package[1]
+        if completed and timestamp >= max(current_since, latest_cleanup):
+            latest_cleanup = timestamp
+            released_bytes = int(completed[1].replace(',', ''))
+    if released_bytes is not None:
+        return {'releasedBytes': released_bytes, 'restorePath': restore_path}
+    return None
 
 
 def read_archive(project):
@@ -28,10 +68,13 @@ def read_archive(project):
         raise ValueError(f'{project.name}：项目管理状态须为进行中或已归档')
     if status == '已归档' and any(fields.get(key, '') in ('', '无') for key in ('归档原因', '最近归档时间')):
         raise ValueError(f'{project.name}：已归档项目须填写归档原因和最近归档时间')
-    return {'archive': {'status': 'archived' if status == '已归档' else 'active',
-                        'reason': fields.get('归档原因', ''),
-                        'archivedAt': fields.get('最近归档时间', ''),
-                        'restoredAt': fields.get('最近恢复时间', '')}}
+    archive = {'status': 'archived' if status == '已归档' else 'active',
+               'reason': fields.get('归档原因', ''),
+               'archivedAt': fields.get('最近归档时间', ''),
+               'restoredAt': fields.get('最近恢复时间', '')}
+    if status == '已归档' and (cleanup := read_disk_cleanup(text, archive)) is not None:
+        archive['diskCleanup'] = cleanup
+    return {'archive': archive}
 
 
 TABLE = re.compile(r"^[ \t]*\|[ \t]*编号[ \t]*\|[ \t]*项目名称[ \t]*\|[^\n]*\n(?:[ \t]*\|[^\n]*\|[ \t]*(?:\n|$))+", re.MULTILINE)

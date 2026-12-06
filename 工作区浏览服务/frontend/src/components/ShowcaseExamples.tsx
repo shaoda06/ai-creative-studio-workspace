@@ -12,7 +12,7 @@ import { Switch } from './Switch';
 import { PageHeader } from './PageHeader';
 import { EpisodeTitleStatus } from './EpisodeTitleStatus';
 import { Breadcrumbs } from './Breadcrumbs';
-import { EntryCard } from './EntryCard';
+import { ArchivedProjectCard, EntryCard } from './EntryCard';
 import { PointerTooltip } from './PointerTooltip';
 import { DownloadControl } from './DownloadControl';
 import { DownloadButton } from './DownloadButton';
@@ -111,10 +111,13 @@ export function ShowcaseExamples({ category }: { category: string }) {
           {entryTitles.map(title => <EntryCard key={title} to="/" title={title} description="返回网站入口页" icon="▤" />)}
         </div> : <p className="muted">没有匹配的示例。</p>}</div>
       </ComponentExample>
-      <ComponentExample fullWidth title="归档项目卡片" rule="静态卡片显示项目名称和归档原因，无跳转箭头。" usage="工作区已归档项目列表">
+      <ComponentExample fullWidth title="归档项目卡片" rule="静态卡片显示名称、归档原因、归档时间和腾盘状态。已腾盘项目补充实际释放量和可选取的网盘路径。" usage="Nora、Iris、Chloe 已归档项目列表">
         <div className="grid">
-          <EntryCard title="01-已归档示例项目" description="已归档 · 暂缓制作" icon="▤" />
-          <EntryCard title="02-用于检查项目名称换行和归档原因对齐的示例项目" description="已归档 · 已完成" icon="▤" />
+          <ArchivedProjectCard title="已腾盘示例项目" archive={{ status: 'archived', reason: '暂缓制作',
+            archivedAt: '2026-11-08T12:00:00+08:00', restoredAt: '无', diskCleanup: { releasedBytes: 536870912,
+              restorePath: `我的应用数据/bdpan/Codex项目归档/示例电脑/示例工作区/示例项目/${'LongArchiveName'.repeat(6)}-20261108-120000.tar.gz` } }} />
+          <ArchivedProjectCard title="用于检查项目名称换行和归档原因对齐的示例项目" archive={{ status: 'archived',
+            reason: '已完成', archivedAt: '2026-11-08T12:00:00+08:00', restoredAt: '无' }} />
         </div>
       </ComponentExample>
       <ComponentExample fullWidth title="紧凑入口卡片" rule="上下内边距18px，两行间距6px；整卡点击与默认入口相同。长标题可换行，说明与箭头仍贴底。" usage="Chloe成片与发布列表">

@@ -5,7 +5,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { get, numberProjects, spaceProjectPath } from './api';
 import type { FileItem, WorkspaceSpace } from './api';
 import { Dialog, Document, FileTree, Preview, PreviewContext, Result } from './components';
-import { EntryCard } from './components/EntryCard';
+import { ArchivedProjectCard, EntryCard } from './components/EntryCard';
 import { PageHeader } from './components/PageHeader';
 import { PageCheckStatus } from './components/PageCheckStatus';
 import { HeaderControlsContext } from './components/AppShell';
@@ -48,10 +48,11 @@ export function ProjectSpace() {
           items={[{ value: '', label: '全部原因' }, ...reasons.map(value => ({ value, label: value }))]}
           onChange={value => setSearch(value ? { archive: '1', reason: value } : { archive: '1' })} />}
       </div>
-      <div className="grid">{visible.map(project => <EntryCard key={project.id}
-        to={archived ? undefined : spaceProjectPath(space, project.id)}
-        title={`${String(project.number).padStart(2, '0')}-${project.name}`}
-        description={archived ? `已归档 · ${project.archive!.reason}` : '进行中 · 查看项目资料与素材'} icon="▤" />)}</div>
+      <div className="grid">{visible.map(project => project.archive?.status === 'archived'
+        ? <ArchivedProjectCard key={project.id} title={project.name} archive={project.archive} />
+        : <EntryCard key={project.id} to={spaceProjectPath(space, project.id)}
+          title={`${String(project.number).padStart(2, '0')}-${project.name}`}
+          description="进行中 · 查看项目资料与素材" icon="▤" />)}</div>
       {!visible.length && <p className="muted">{archived ? reason ? '没有符合此原因的归档项目。' : '暂无已归档项目。' : '暂无进行中的项目。'}</p>}
     </>)}
     {indexOpen && <Dialog title="项目总索引" close={() => setIndexOpen(false)}><Result loading={index.isPending} error={index.error} retry={index.refetch} retrying={index.isFetching} />{index.data && <Document value={index.data} showOriginal={false} />}</Dialog>}
