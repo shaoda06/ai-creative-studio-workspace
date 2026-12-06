@@ -8,18 +8,23 @@ import { Result, PreviewContext, Preview, Rich } from './components';
 import { AssetMediaCard } from './components/AssetMediaCard';
 import { FullscreenImage } from './components/FullscreenImage';
 import { UnderlineTabs } from './components/UnderlineTabs';
+import { CheckboxFilters } from './components/CheckboxFilters';
 import { PageCheckStatus } from './components/PageCheckStatus';
-import { assetPaging, useAssetList } from './chloeAssetPages';
+import { assetPaging, chloeAssetStatusBadges, useAssetList } from './chloeAssetPages';
+import type { ChloeAssetStatus } from './chloeAssetPages';
 import { Pagination } from './components/Pagination';
 import { ChloeAssetRecords } from './ChloeAssetRecords';
+import { adoptionCaption, ChloeAssetAdoptions } from './ChloeAssetAdoptions';
 import type { AssetDetail } from './ChloeModelDetail';
+import { OutfitStyleBadge, OutfitStyleManager, OutfitStyleSelect, useOutfitStyles } from './ChloeOutfitStyles';
 
 interface ClothingClassification {
   clothingForm?: '单件' | '套装' | null; bodyArea?: string | null;
   outfitSource?: '提取' | '合成' | null;
+  outfitStyles?: string[];
 }
 export interface ReferenceAssetCard extends ClothingClassification {
-  id: string; name: string; media: FileItem | null; type?: string | null;
+  id: string; name: string; status: ChloeAssetStatus; media: FileItem | null; type?: string | null; adoptionCount?: number;
 }
 export interface ReferenceAssetDetail extends AssetDetail, ClothingClassification {
   description: string; type?: string; composition?: string;
@@ -35,18 +40,8 @@ const clothingTabs = [{ value: 'outfits', label: '套装' }, { value: 'garments'
 
 export function referenceAssetListParams(kind: ReferenceAssetKind, clothingTab: string | null) {
   const params = new URLSearchParams({ section: 'assets', asset: kind });
-  if (kind === 'clothing' && clothingTab === 'outfits') params.set('clothingTab', clothingTab);
+  if (kind === 'clothing' && clothingTab) params.set('clothingTab', clothingTab);
   return params;
-}
-
-export function ChloeAssetTypes({ types, activeTypes, setTypeChecked, label = '按类型筛选' }: {
-  types: string[]; activeTypes: string[]; label?: string;
-  setTypeChecked: (type: string, checked: boolean) => void;
-}) {
-  return <fieldset className="chloe-asset-types"><legend>{label}</legend>
-    {[...types].sort((a, b) => a.localeCompare(b, 'zh-CN')).map(type => <label key={type}><input type="checkbox" checked={activeTypes.includes(type)}
-      onChange={event => setTypeChecked(type, event.target.checked)} />{type}</label>)}
-  </fieldset>;
 }
 
 export function ChloeAccessoryColumns({ cards }: { cards: ReactNode[] }) {
@@ -56,19 +51,27 @@ export function ChloeAccessoryColumns({ cards }: { cards: ReactNode[] }) {
 
 export function ChloeReferenceAssets({ kind, workspaceQuery }: { kind: ReferenceAssetKind; workspaceQuery: UseQueryResult<WorkspaceSpace[]> }) {
   const {label, parameter, endpoint} = referenceAssetKinds[kind];
-  const { api, page } = useChloeScope();
+  const { page } = useChloeScope();
   const [params, setParams] = useSearchParams();
   const isClothing = kind === 'clothing';
-  const isOutfit = isClothing && params.get('clothingTab') === 'outfits';
+  const isOutfit = isClothing && params.get('clothingTab') !== 'garments';
+  const [managingStyles, setManagingStyles] = useState(false);
   const clothingTab = isOutfit ? 'outfits' : 'garments';
   const isAccessory = kind === 'accessories';
-  const { query, list, changePage, activeTypes, setTypeChecked } = useAssetList<ReferenceAssetCard>(endpoint,
+  const { query, list, changePage, activeTypes, setActiveTypes } = useAssetList<ReferenceAssetCard>(endpoint,
     { form: isClothing ? (isOutfit ? '套装' : '单件') : undefined });
+  const styles = useOutfitStyles(isOutfit);
   const data = query.isPlaceholderData ? undefined : query.data;
-  const types = [...new Set([...(query.data?.types ?? []), ...activeTypes])];
-  const renderCard = (item: ReferenceAssetCard) => <AssetMediaCard key={item.id} title={`${item.id} · ${item.name}`} entry formal aspectRatio="natural" revision={0}
-    to={`${page}?${list}&${parameter}=${encodeURIComponent(item.id)}`}
-    item={{media:item.media,emptyLabel:`尚未采用${label}展示图`}} />;
+  const types = [...new Set([...(isOutfit ? styles.data ?? [] : []), ...(query.data?.types ?? []), ...activeTypes])];
+  if (!isOutfit) types.sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  const renderCard = (item: ReferenceAssetCard) =>
+    <AssetMediaCard key={item.id} title={`${item.id} · ${item.name}`} entry formal aspectRatio="natural" revision={0}
+      entryNote={adoptionCaption(item.adoptionCount)}
+      badge={chloeAssetStatusBadges[item.status]}
+      to={`${page}?${list}&${parameter}=${encodeURIComponent(item.id)}`}
+      item={{media:item.media,emptyLabel:`尚未采用${label}展示图`}}>
+      {isOutfit && !!item.outfitStyles?.length && <OutfitStyleSelect id={item.id} current={item.outfitStyles} styles={styles.data ?? []} />}
+    </AssetMediaCard>;
   return <>
     <PageCheckStatus queries={[workspaceQuery,query]} />
     {isClothing && <div className="chloe-clothing-tabs">
@@ -76,12 +79,20 @@ export function ChloeReferenceAssets({ kind, workspaceQuery }: { kind: Reference
         if (value !== clothingTab) setParams(referenceAssetListParams(kind, value));
       }} />
     </div>}
+    {(isAccessory || isClothing || types.length > 0) && <CheckboxFilters options={types} selected={activeTypes} onChange={setActiveTypes}
+      renderOption={isOutfit ? type => <OutfitStyleBadge style={type} catalog={styles.data ?? []} /> : undefined}
+      headerAction={isOutfit && styles.data && <button type="button" className="link" onClick={() => setManagingStyles(true)}>管理</button>}
+      label={isOutfit ? '按风格筛选' : isClothing ? '按部位筛选' : undefined} />}
     <Result loading={query.isPending || query.isPlaceholderData} error={query.error} retry={query.refetch} retrying={query.isFetching} />
-    {types.length > 0 && <ChloeAssetTypes types={types} activeTypes={activeTypes} setTypeChecked={setTypeChecked} label={isClothing ? '按部位筛选' : undefined} />}
+    {isOutfit && <Result loading={styles.isPending} error={styles.error} retry={styles.refetch} retrying={styles.isFetching} />}
+    {isOutfit && managingStyles && styles.data && <OutfitStyleManager styles={styles.data} close={() => setManagingStyles(false)}
+      onChange={(style, name) => {
+        if (activeTypes.includes(style)) setActiveTypes(activeTypes.flatMap(value => value !== style ? [value] : name ? [name] : []), true);
+      }} />}
     {data && (data.items.length ? isAccessory
       ? <ChloeAccessoryColumns cards={data.items.map(renderCard)} />
       : <div className="asset-media-grid">{data.items.map(renderCard)}</div>
-      : <p className="muted">暂无{isClothing ? (isOutfit ? '套装' : '单件') : label}资料。</p>)}
+      : <p className="muted">{isOutfit && activeTypes.length ? '暂无符合所选风格的套装。' : `暂无${isClothing ? (isOutfit ? '套装' : '单件') : label}资料。`}</p>)}
     {data && <Pagination {...assetPaging(data, changePage)} />}
   </>;
 }
@@ -120,6 +131,7 @@ export function ChloeReferenceAssetDetail({ kind, query, workspaceQuery }: { kin
               {data.clothingForm && <div><dt>服装形态</dt><dd>{data.clothingForm}</dd></div>}
               {data.bodyArea && <div><dt>部位</dt><dd>{data.bodyArea}</dd></div>}
               {data.outfitSource && <div><dt>套装来源</dt><dd>{data.outfitSource}</dd></div>}
+              {!!data.outfitStyles?.length && <div><dt>风格</dt><dd>{data.outfitStyles.join('、')}</dd></div>}
               <div><dt>{label}说明</dt><dd>{data.description}</dd></div>
               {data.composition && <div><dt>组成与穿法</dt><dd>{data.composition}</dd></div>}
             </dl>
@@ -140,6 +152,7 @@ export function ChloeReferenceAssetDetail({ kind, query, workspaceQuery }: { kin
             </div>)}</div></details>}
           </section>
         </div>
+        <ChloeAssetAdoptions asset={data.id} />
         <ChloeAssetRecords sections={data.sections} />
       </div>
     </div>}

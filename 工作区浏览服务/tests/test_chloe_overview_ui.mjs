@@ -1,20 +1,23 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 
 const require = createRequire(new URL('../frontend/package.json', import.meta.url));
 const { chromium } = require('playwright');
-const { createServer } = await import(require.resolve('vite'));
-const react = (await import(require.resolve('@vitejs/plugin-react'))).default;
+const { createServer } = await import(pathToFileURL(require.resolve('vite')).href);
+const react = (await import(pathToFileURL(require.resolve('@vitejs/plugin-react')).href)).default;
 const tool = fileURLToPath(new URL('../', import.meta.url));
 const frontend = tool+'frontend/';
 const version = JSON.parse(await readFile(frontend+'package.json', 'utf8')).version;
 // Use the real fixed-document projection, with no parallel hand-written JSON fixture.
-const samples = JSON.parse(execFileSync(tool+'.venv/bin/python', ['-c',
+const python = join(tool, '.venv', ...(process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python']));
+const samples = JSON.parse(execFileSync(python, ['-X','utf8','-c',
   'import json; from pathlib import Path; from backend.chloe_overview import account_overview; print(json.dumps({s:account_overview(Path("tests/fixtures/chloe-overview")/s) for s in ("new","working")}))'], {cwd:tool,encoding:'utf8'}));
-const output = await mkdtemp('/private/tmp/chloe-overview-');
+const output = await mkdtemp(join(tmpdir(), 'chloe-overview-'));
 const server = await createServer({configFile:false,root:frontend,plugins:[react()],
   define:{__APP_VERSION__:JSON.stringify(version)},server:{host:'127.0.0.1',port:0}});
 await server.listen();
@@ -57,7 +60,7 @@ try {
     assert.deepEqual(await page.locator('.chloe-overview-fields dt').allTextContents(),['发布平台','目标人群','内容风格']);
     assert.deepEqual(await page.locator('.chloe-overview-fields dd').allTextContents(),['抖音','待确定','待确定']);
     assert.deepEqual(await page.locator('.chloe-overview h2').allTextContents(),['制作概况','账号方向','待处理事项','作品进度']);
-    assert.deepEqual(await page.locator('.chloe-overview-metrics dd').allTextContents(),['0','0','0','0']);
+    assert.deepEqual(await page.locator('.chloe-overview-metrics dd').allTextContents(),['0','0','0','0','0']);
     const metricBoxes = await Promise.all((await page.locator('.chloe-overview-metrics > div').all()).map(el=>el.boundingBox()));
     assert.ok(metricBoxes.every(box=>Math.abs(box.y-metricBoxes[0].y)<1), 'metrics stay in one row');
     await page.getByText('暂无待用户决定或受阻的视频事项。',{exact:true}).waitFor();
@@ -65,8 +68,8 @@ try {
     assert.equal(await page.getByRole('link',{name:/演示/}).count(),0);
     scenario = 'working'; await page.reload();
     await page.getByText(samples.working.direction['目标人群'],{exact:true}).waitFor();
-    assert.deepEqual(await page.locator('.chloe-overview-metrics dd').allTextContents(),['3','2','1','0']);
-    assert.deepEqual(await page.locator('.chloe-overview-metrics dt').allTextContents(),['视频总数','制作中','待发布','已发布']);
+    assert.deepEqual(await page.locator('.chloe-overview-metrics dd').allTextContents(),['3','2','1','0','0']);
+    assert.deepEqual(await page.locator('.chloe-overview-metrics dt').allTextContents(),['视频总数','制作中','待发布','部分发布','已发布']);
     assert.match(await page.locator('.chloe-overview-attention').innerText(),/待用户决定：1 · 受阻：0/);
     assert.deepEqual(await page.locator('.chloe-overview-videos th').allTextContents(),['作品','当前阶段','视频状态','处理状态']);
     assert.equal(await page.locator('.chloe-overview-task').count(),1);
@@ -123,7 +126,7 @@ try {
     await page.getByText(samples.working.direction['目标人群'],{exact:true}).waitFor();
     long = true; await page.reload();
     await page.getByText('抖音、小红书',{exact:true}).waitFor();
-    assert.deepEqual(await page.locator('.chloe-overview-metrics dd').allTextContents(),['3','2','0','1']);
+    assert.deepEqual(await page.locator('.chloe-overview-metrics dd').allTextContents(),['3','2','0','0','1']);
     assert.equal(await page.locator('.chloe-overview-task').count(),2);
     await waitingBadge.hover();
     await tooltip.waitFor();

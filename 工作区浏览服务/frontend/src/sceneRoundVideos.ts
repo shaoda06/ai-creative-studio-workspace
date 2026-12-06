@@ -12,7 +12,7 @@ export function newVideoSegmentsForRound(segments: NonNullable<FileItem['segment
   if (current?.songssx) {
     const video = current.songssx.video;
     const isNew = video?.url && !rounds.some(round => round.number < current.number && round.songssx?.video?.key === video.key);
-    return new Set(isNew ? current.songssx.segments.map(segment => segment.id) : []);
+    return new Set(isNew ? current.songssx.segments.filter(segment => segment.gen != null).map(segment => segment.id) : []);
   }
   const carried = new Set(carriedRoundSegments(rounds, current).map(item => item.id));
   return new Set((current?.segments || []).filter(entry =>

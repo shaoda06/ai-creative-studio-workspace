@@ -60,6 +60,15 @@ export async function checkSharedDownloads(page, width) {
   assert.equal(localFile.suggestedFilename(), 'download-local.md');
   assert.equal(await readFile(await localFile.path(), 'utf8'), '本地下载检查');
 
+  const link = fixture.getByRole('button', { name: '下载链接检查', exact: true });
+  assert.equal(await link.evaluate(el => getComputedStyle(el).textDecorationLine), 'underline');
+  assert.equal(await fixture.getByRole('button', { name: '下载链接禁用检查', exact: true }).isDisabled(), true);
+  const linkSaved = page.waitForEvent('download');
+  await link.click();
+  const linkFile = await linkSaved;
+  assert.equal(linkFile.suggestedFilename(), 'image.svg');
+  assert.match(await readFile(await linkFile.path(), 'utf8'), /<svg/);
+
   let releaseResponse;
   const responseGate = new Promise(resolve => { releaseResponse = resolve; });
   let attempts = 0;

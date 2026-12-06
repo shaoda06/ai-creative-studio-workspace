@@ -2,8 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Dialog, Document, FileTree, Preview, PreviewContext } from '../components';
 import { TabNav } from './TabNav';
 import { UnderlineTabs } from './UnderlineTabs';
+import { SearchField } from './SearchField';
+import { FilePicker } from './FilePicker';
+import { CheckboxFilters } from './CheckboxFilters';
 import { LinkButton } from './LinkButton';
 import { TabSelect } from './TabSelect';
+import { SearchCreateSelect } from './SearchCreateSelect';
 import { Switch } from './Switch';
 import { CopyButton } from './CopyButton';
 import { FloatingMessage, useNotify } from './Notifications';
@@ -41,9 +45,13 @@ export function ComponentShowcase({ onImplementation }: { onImplementation: () =
   const [draft, setDraft] = useState(sampleText);
   const [fieldDraft, setFieldDraft] = useState('');
   const [fieldsDisabled, setFieldsDisabled] = useState(false);
+  const [sampleFileName, setSampleFileName] = useState('');
+  const [sampleFilters, setSampleFilters] = useState<string[]>([]);
   const [longSwitch, setLongSwitch] = useState(false);
   const [tab, setTab] = useState('overview');
   const [selection, setSelection] = useState('one');
+  const [styleOptions, setStyleOptions] = useState(['未分类', '通勤', '周末休闲']);
+  const [styleChoice, setStyleChoice] = useState(['未分类']);
   const [disabled, setDisabled] = useState(false);
   const [pending, setPending] = useState(false);
   const [dialogBusy, setDialogBusy] = useState(false);
@@ -63,11 +71,12 @@ export function ComponentShowcase({ onImplementation }: { onImplementation: () =
     <TabNav label="组件分类" items={categories} selected={category} onChange={value => { clearNotices(); setCategory(value); }} />
     <div className="component-examples">
       {category === 'controls' && <>
-        <Example title="按钮与复制" rule="按钮沿用全站样式；禁用后不能操作。复制按钮会复制下方示例文字并触发公共反馈。" usage="文档阅读、提示词、修改意见">
+        <Example title="按钮与复制" rule="按钮沿用全站样式；禁用后不能操作。普通与链接样式都复制示例文字并显示公共反馈。" usage="文档阅读、提示词、修改意见、Chloe 发布基础信息">
           <div className="component-demo-row"><button onClick={() => setClicks(n => n + 1)}>普通按钮</button><button className="link" onClick={() => setClicks(n => n + 1)}>链接按钮</button><button disabled>禁用按钮</button></div>
-          <p>已点击 {clicks} 次</p><p>{sampleText}</p><CopyButton text={sampleText} label="复制示例文字" />
+          <p>已点击 {clicks} 次</p><p>{sampleText}</p>
+          <div className="component-demo-row"><CopyButton text={sampleText} label="复制示例文字" /><CopyButton text={sampleText} label="复制" ariaLabel="用链接按钮复制示例文字" appearance="link" /></div>
         </Example>
-        <Example title="编辑开关与页签" rule="开关只控制示例正文的编辑状态。页签选中前后保持字重与宽度，长文字按可用空间换行。末项可以靠右，并在其左侧放置操作按钮。" usage="提示词编辑、分镜与提示词页签、Chloe 共用资产装配入口">
+        <Example title="编辑开关与页签" rule="开关只控制示例正文的编辑状态。页签选中前后保持字重与宽度，长文字按可用空间换行。末项可以靠右，前方的操作可与末项或左侧页签对齐。" usage="提示词编辑、分镜与提示词页签、Chloe 共用资产导航">
           <div className="component-demo-row"><span>编辑模式</span><Switch label="示例编辑模式" checked={editing} onChange={setEditing} /></div>
           {editing ? <textarea className="component-demo-textarea" aria-label="示例正文" value={draft} onChange={event => setDraft(event.target.value)} /> : <p className="component-draft">{draft}</p>}
           <UnderlineTabs label="示例页签" items={[{ value: 'overview', label: '概览' }, { value: 'detail', label: '详情' }]} selected={tab} onChange={setTab} />
@@ -75,6 +84,8 @@ export function ComponentShowcase({ onImplementation }: { onImplementation: () =
           <UnderlineTabs label="长文字页签演示" items={[{ value: 'one', label: '简短页签' }, { value: 'long', label: '长文字与连续英文换行：' + 'LongNavigationReference'.repeat(4) }]} selected={longTab} onChange={setLongTab} />
           <UnderlineTabs alignLastToEnd label="末项靠右页签演示" items={[{ value: 'overview', label: '概览' }, { value: 'detail', label: '详情' }]} selected={tab} onChange={setTab}
             endAction={tab === 'detail' && <LinkButton onClick={() => setTab('overview')}>重置示例</LinkButton>} />
+          <UnderlineTabs alignLastToEnd label="行内搜索页签示例" items={[{ value: 'overview', label: '概览' }, { value: 'detail', label: '详情' }]} selected={tab} onChange={setTab}
+            endActionPlacement="inline" endAction={<SearchField label="页签内示例搜索" placeholder="仅用于输入演示" value={fieldDraft} onChange={setFieldDraft} size="compact" />} />
           <p>{tab === 'overview' ? '这里是概览内容。' : '这里是详情内容。'}</p>
         </Example>
         <Example title="轮次修改标记" rule="普通页签右上角的小黄点表示本轮有新视频，与分段条共用；选中与未选中时都保留标记。" usage="场次标签、分段条">
@@ -90,6 +101,13 @@ export function ComponentShowcase({ onImplementation }: { onImplementation: () =
             <div className="component-demo-row"><span className="component-draft" style={{ flex: 1, minWidth: 0 }}>长说明文字与连续英文：LongSwitchDescriptionLongSwitchDescription</span><Switch label="长说明开关示例" checked={longSwitch} disabled={fieldsDisabled} onChange={setLongSwitch} /></div>
           </div>
         </Example>
+        <Example title="文件选择" rule="选择后显示完整文件名，长名称可换行。禁用输入时，选择和更换按钮一并禁用。演示只显示当前文件名。" usage="Chloe 成片上传">
+          <FilePicker label="示例视频文件" chooseLabel="选择视频" accept="video/*" fileName={sampleFileName}
+            onSelect={file => setSampleFileName(file.name)} disabled={fieldsDisabled} />
+        </Example>
+        <Example title="复选筛选条" rule="标题与右侧操作之间保留顶边描线。可同时勾选多项。无勾选时显示全部，右侧「清空」禁用。演示在本地更新勾选。" usage="Chloe 配饰、服装、姿态、声音及装配选材">
+          <CheckboxFilters options={['包袋', '耳饰', '项链']} selected={sampleFilters} onChange={setSampleFilters} />
+        </Example>
       </>}
       {category === 'select' && <Example title="选项菜单" rule="菜单最小与触发按钮同宽，按内容自然撑宽，不设固定最大值；仅限制不超出屏幕，超长选项才换行。纯图标入口同样按内容适配，窗口缩放时重新定位。选中项右侧统一显示“当前”且不另起一行，长名称仅在文字区域内换行；支持方向键、Enter选择与Esc关闭；禁用选项不可选择，键盘会跳过。长选项在菜单内换行，触发按钮显示省略。表单、紧凑、小号、工具栏和选中高亮均为公共规格。" usage="项目切换、修改轮次、视频候选、提示词分类">
         <div className="component-demo-row"><TabSelect label="示例选项" items={options} selected={selection} onChange={setSelection} disabled={disabled} /><span>禁用菜单</span><Switch label="禁用示例菜单" checked={disabled} onChange={setDisabled} /></div>
@@ -98,6 +116,13 @@ export function ComponentShowcase({ onImplementation }: { onImplementation: () =
         <TabNav label="长文字分组导航演示" items={options} selected={selection} onChange={setSelection} groups={[{ label: '示例分组', values: options.map(item => item.value) }]} disabled={disabled} />
         <p className="component-draft">按钮只由组件内的SVG显示一个下拉箭头，选中、高亮或禁用时也不叠加背景箭头。</p>
         <p className="component-draft">已选择：{options.find(item => item.value === selection)!.label}</p>
+      </Example>}
+      {category === 'select' && <Example title="搜索或新建选项" rule="按钮填满容器内容区，展开菜单与按钮同宽。输入无完全匹配的名称时，输入框右侧显示「新建」。成功后保留菜单并勾选新项，底部「应用」保存勾选。此示例仅更新页面演示数据。" usage="Chloe 套装风格">
+        <p>当前选项 {styleChoice.join('、')}</p>
+        <SearchCreateSelect items={styleOptions} selected={styleChoice} label="搜索或新建示例选项"
+          prompt="搜索或新建" searchLabel="输入示例名称" exclusive="未分类" onChange={setStyleChoice}
+          renderOption={name => <span className={`status-badge status-${['gray', 'blue', 'green', 'purple'][styleOptions.indexOf(name) % 4]}`}>{name}</span>}
+          onCreate={async name => { setStyleOptions(current => [...current, name]); return name; }} />
       </Example>}
       {category === 'messages' && <>
         <Example title="公共消息" rule="成功提示3秒消失，错误提示不定时消失；所有提示都可关闭。距屏幕左边16像素；长消息最多520像素，在桌面窗口内换行并保留两侧至少16像素；关闭持续提示不会结束演示状态。" usage="保存、复制、下载进度、读取错误与更新提醒">

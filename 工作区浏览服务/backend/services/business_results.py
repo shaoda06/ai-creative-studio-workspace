@@ -32,8 +32,19 @@ def validate(data):
     if plan is not None:
         targets = data.segment_plan.targets if data.segment_plan else data.outputs
         checked = module.validate(Path(data.project),plan,len(targets))
-        if plan['adapter']=='chloe-video':
-            module.validate_task(data, plan, checked)
+        module.validate_task(data, plan, checked)
+
+
+def validate_image_adoption(data):
+    result = (data.image_plan or {}).get('business_result')
+    if not result:
+        return
+    if result.get('adopt'):
+        validate(data)
+    elif result.get('adapter') == 'chloe-image':
+        plan, module = selected(data)
+        if module.requires_upscale(plan):
+            validate(data)
 
 
 def finish(data, report, report_path, state=None):
@@ -41,6 +52,8 @@ def finish(data, report, report_path, state=None):
     if plan is None:
         return report
     if report.get('business_sync',{}).get('status')!='updated':
+        if plan['adapter'] == 'chloe-image' and module.requires_upscale(plan):
+            module.validate_upscale(data, plan)
         from project_paths import project_file
         targets = data.segment_plan.targets if data.segment_plan else data.outputs
         by_path = {project_file(data.project,item['path']):item for item in report['items']}

@@ -2,9 +2,10 @@ import './chloe-overview.css';
 import { Link } from 'react-router-dom';
 import { useChloeScope } from './chloeScope';
 import { PointerTooltip } from './components/PointerTooltip';
+import { chloeVideoStatuses } from './chloeVideoStatuses';
 
 const statusColors: Record<string, string> = {
-  制作中: 'blue', 待发布: 'orange', 已发布: 'green',
+  制作中: 'blue', 待发布: 'orange', 部分发布: 'orange', 已发布: 'green',
   正常: 'green', 待用户决定: 'orange', 受阻: 'red',
 };
 
@@ -19,11 +20,13 @@ export function ChloeAccountOverview({ data }: { data: ChloeOverviewData }) {
   const waiting = videos.filter(item => item.progress['处理状态'] === '待用户决定');
   const blocked = videos.filter(item => item.progress['处理状态'] === '受阻');
   const attention = videos.filter(item => item.progress['处理状态'] !== '正常');
+  const statusNotes = {
+    制作中: '从策划到人工后期', 待发布: '制作完成，等待发布', 部分发布: '已有发布，仍有计划待完成或确认',
+    已发布: '纳入范围的发布计划均已发布',
+  };
   const metrics = [
     { label: '视频总数', value: videos.length, note: '已建档的视频项目' },
-    { label: '制作中', value: videos.filter(item => item.progress['视频状态'] === '制作中').length, note: '从策划到人工后期' },
-    { label: '待发布', value: videos.filter(item => item.progress['视频状态'] === '待发布').length, note: '已做完，尚未发布成功' },
-    { label: '已发布', value: videos.filter(item => item.progress['视频状态'] === '已发布').length, note: '已有实际发布成功记录' },
+    ...chloeVideoStatuses.map(label => ({ label, value: videos.filter(item => item.progress['视频状态'] === label).length, note: statusNotes[label] })),
   ];
   return <div className="chloe-overview">
     <section className="panel" aria-labelledby="chloe-summary-heading">

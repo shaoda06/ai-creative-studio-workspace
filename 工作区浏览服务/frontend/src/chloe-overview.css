@@ -1,5 +1,5 @@
 .chloe-overview { display: grid; gap: 20px; }
-.chloe-overview-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; margin: 0; }
+.chloe-overview-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 24px; margin: 0; }
 .chloe-overview-metrics dt { color: var(--muted); }
 .chloe-overview-metrics dd { margin: 0; font-size: 32px; line-height: 1.6; font-weight: 600; color: var(--green); }
 .chloe-overview-fields { display: grid; gap: 14px; margin: 0; }

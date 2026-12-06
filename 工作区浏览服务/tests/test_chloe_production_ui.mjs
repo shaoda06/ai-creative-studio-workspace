@@ -50,12 +50,18 @@ try {
  for(const [width,height] of [[1280,640],[1366,768],[1920,1080]]) {
   const page=await browser.newPage({viewport:{width,height}});page.setDefaultTimeout(10000);
   const errors=[],unexpected=[],writes=[];let videoStatus="制作中";let notes={notes:{},rounds:{}};let failList=true;let taskMode=false;let taskFailure=true;let detailRequests=0;let downloadFailure=true;const downloadRequests=[];let scopedDetail=fixture.detail;
+  let useSummaries=false,summaryDetailRequests=0;
   page.on('pageerror',e=>errors.push(String(e)));
   await page.route('**/api/**',route=>{
    const request=route.request(),url=new URL(request.url()),path=decodeURIComponent(url.pathname);
    if(path==='/api/service')return route.fulfill({json:{version,ready:true}});
    if(path==='/api/workspaces')return route.fulfill({json:[{id:'chloe',name:'Chloe AI视频带货',view:'chloe-commerce',...(taskMode ? {project_layout:'nested',projects:[{id:'甲项目',name:'甲项目'}]} : {projects:[]})} ]});
    if(path==='/api/task-monitor')return route.fulfill({json:{tasks:[],local_tasks:[],remote_nodes:[],local_counts:{},history_updated_at:{}}});
+   if(path.endsWith('/asset-adoptions')){
+    assert.equal(url.searchParams.get('work'),'V001-隔离演示');
+    return route.fulfill({json:[{id:'O001',name:'隔离套装',kind:'套装',query:'section=assets&asset=clothing&clothing=O001',
+      evidence:[{version:'IMG-sample@V001',via:['L001'],purpose:'正式成片'}]}]});
+   }
    if(path.endsWith('/后台任务状态.json'))return route.fulfill({json:{id:'isolated-task',status:'cancelled'}});
    if(path==='/api/workspaces/chloe/comfy/tasks/isolated-task/detail'){
     detailRequests++;
@@ -65,9 +71,13 @@ try {
    }
    if(path.endsWith('/production-videos')){
     if(failList){return route.fulfill({status:409,body:'隔离读取失败'});}
-    return route.fulfill({json:fixture.statusItems[videoStatus]});
+    const items=fixture.statusItems[videoStatus];
+    if(!useSummaries)return route.fulfill({json:items});
+    const item={...items[0],durationSummary:{seconds:9,estimated:false}};
+    const ids=['V1000','V009','V010',...Array.from({length:34},(_,index)=>`V${2000+index}`)];
+    return route.fulfill({json:[item,...ids.map(id=>({...item,name:`${id}-隔离演示`,key:id}))]});
    }
-   if(path.endsWith('/production-detail'))return route.fulfill({json:{...scopedDetail,statusHtml:fixture.statusItems[videoStatus][0].statusHtml}});
+   if(path.endsWith('/production-detail')){if(useSummaries)summaryDetailRequests++;return route.fulfill({json:{...scopedDetail,statusHtml:fixture.statusItems[videoStatus][0].statusHtml}});}
    if(path.endsWith('/production-downloads'))return route.fulfill({json:fixture.downloads[url.searchParams.get('round') || '2']});
    if(path.endsWith('/production-download')){
     downloadRequests.push(url.search);
@@ -106,7 +116,7 @@ try {
    const badge=card.locator('.episode-button-status .status-badge');
    await page.waitForFunction(status=>document.querySelector('.episode-button-status .status-badge')?.textContent===status,status);
    assert.equal(await badge.innerText(),status);
-   assert.deepEqual(await page.locator('.production-statistics > span').allTextContents(), ['共 1 部', ...['制作中','待发布','已发布'].map(label=>`${label} ${label===status ? 1 : 0} 部`)]);
+   assert.deepEqual(await page.locator('.production-statistics > span').allTextContents(), ['共 1 部', ...['制作中','待发布','部分发布','已发布'].map(label=>`${label} ${label===status ? 1 : 0} 部`)]);
    assert.ok((await badge.getAttribute('class')).split(' ').includes('status-'+color));
    await page.waitForFunction(()=>{const el=document.querySelector('.episode-button-duration');return el && !el.textContent.includes('读取中');});
    const duration=await card.locator('.episode-button-duration').boundingBox(), label=await badge.boundingBox(), bounds=await card.boundingBox();
@@ -115,6 +125,12 @@ try {
   }
   await card.click();
   await page.locator('.episode-detail').waitFor();
+  const adoptedAssets=page.locator('.chloe-asset-adoptions');
+  await adoptedAssets.getByText('正式采用的公用素材',{exact:true}).click();
+  const outfit=adoptedAssets.getByRole('link',{name:'O001 · 隔离套装',exact:true});
+  await outfit.waitFor();
+  assert.match(await outfit.getAttribute('href'),/section=assets&asset=clothing&clothing=O001/);
+  await adoptedAssets.getByText('正式采用的公用素材',{exact:true}).click();
   assert.equal(await page.getByRole('region',{name:'选择制作记录'}).count(),0);
   assert.ok(page.url().includes('video='));
   const tabs=page.getByRole('navigation',{name:'作品制作内容'});
@@ -266,6 +282,30 @@ try {
    await page.waitForFunction(()=>document.querySelector('.segment-video video')?.readyState>=2);
    assert.ok(requests.some(url=>url.endsWith(video.url)),video.url);
   }
+  await page.route('**/isolated-empty',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><title>Isolated navigation</title>'}));
+  await page.goto(server.resolvedUrls.local[0]+'isolated-empty');
+  useSummaries=true;taskMode=false;summaryDetailRequests=0;
+  await page.goto(server.resolvedUrls.local[0]+'#/spaces/chloe?section=production');
+  const filter=page.getByRole('searchbox',{name:'筛选作品编号',exact:true});
+  const listIds=page.locator('.episode-grid .episode-button strong');
+  const nextPage=page.getByRole('button',{name:'下一页',exact:true});
+  await nextPage.click();
+  await card.getByText('9秒',{exact:true}).waitFor();
+  assert.deepEqual(await listIds.allTextContents(),['V009','V001']);
+  await filter.fill(' v010 ');
+  assert.deepEqual(await listIds.allTextContents(),['V010']);
+  await filter.fill('00');
+  assert.deepEqual((await listIds.allTextContents()).slice(-3),['V1000','V009','V001']);
+  await filter.fill('隔离演示');
+  await page.getByText('暂无匹配的作品。',{exact:true}).waitFor();
+  assert.equal(await listIds.count(),0);
+  await filter.clear();
+  assert.equal(await listIds.count(),36);
+  assert.deepEqual((await listIds.allTextContents()).slice(-2),['V1000','V010']);
+  assert.ok(await nextPage.isEnabled());
+  await page.getByText('共 38 部',{exact:true}).waitFor();
+  assert.equal(summaryDetailRequests,0,'list summaries must not fetch per-card production details');
+  assert.equal(await page.locator('video').count(),0,'list summaries must not open videos to measure duration');
   assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);
   await page.close();
  }

@@ -11,8 +11,14 @@ from backend.services import business_results
 import sys
 sys.path.insert(0,str(business_results.SKILLS/'chloe-assets/scripts'))
 import chloe_result_records as records
+from image_processing import assemble_rtx
 sys.path.insert(0,str(business_results.SKILLS/'chloe-production/scripts'))
 import chloe_results
+sys.path.insert(0,str(business_results.SKILLS/'chloe-creative/scripts'))
+from chloe_director_sheet import prepare
+from chloe_resources import bind_reference
+import chloe_browser_production as browser
+from chloe_production import state
 
 TIME='2026-11-08T20:00:00+08:00'
 
@@ -57,13 +63,203 @@ class ResultCompletionTests(unittest.TestCase):
         self.assertEqual(records.rows(doc.read_text(),'当前采用'),[])
         self.assertTrue(source.exists())
 
+    def test_native_head_review_and_exact_rtx_result_for_look(self):
+        from backend.chloe_models import model_detail
+
+        doc = self.image_execution()
+        source, full = self.image('body')
+        _, portrait = self.image('portrait')
+        for purpose, ref in [('全身三视图原图', full), ('正面面部', portrait)]:
+            label = records.resource(self.owner, doc, ref['file'])
+            fixtures.add_row(doc, '参考版本', [purpose, label, '用户提供', '不适用'])
+            fixtures.add_row(doc, '当前采用', [purpose, label, '隔离采用', TIME])
+        crop = records.resources.register(self.owner, source, key='crop', origin='process', parent=full['file'])
+        for slot, ref in [('1', crop), ('2', portrait)]:
+            fixtures.add_row(doc, '输入记录', ['E001', slot, '不适用', records.resource(self.owner, doc, ref['file'])])
+        body = doc.read_text()
+        doc.write_text(body.replace('| 准备中 | 无 |', '| 准备中 | 待取回 |'))
+        candidate = self.image_plan(doc, 'E001')
+        candidate['outputs'][0].update(slot='1', purpose=records.HEAD_CANDIDATE, source=crop['file'])
+        params = self.asset/'校准参数.json'
+        params.write_text(json.dumps({'business_result': candidate, 'task_id': 'native-test'}))
+        native = Path(self.f.temp.name)/'native.png'
+        Image.new('RGB', (1915, 821), 'white').save(native)
+        result = records.native(self.f.root, params, native)
+        approved = Path(result['images'][0]['file'])
+        approved_key = approved.relative_to(self.owner).as_posix()
+        self.assertEqual(approved.read_bytes(), native.read_bytes())
+        self.assertNotIn('待取回', records.rows(doc.read_text(), '执行记录')[0]['结果说明'])
+        self.assertEqual(len(records.rows(doc.read_text(), '参考版本')), 2)
+        label = records.resource(self.owner, doc, approved)
+        self.image_execution('E002', True)
+        fixtures.add_row(doc, '输入记录', ['E002', '2/image', '不适用', label])
+        plan = self.image_plan(doc, 'E002')
+        plan['review'] = 'R001'
+        plan['outputs'][0].update(slot='3/images/0', purpose=records.HEAD_UPSCALE, source=approved_key)
+        with self.assertRaisesRegex(ValueError, '审阅通过'):
+            records.validate(self.owner, plan, 1)
+        fixtures.add_row(doc, '审阅记录', ['R001', TIME, label, '通过', '无', '隔离批准'])
+        _, workflow, uploads, node = assemble_rtx(approved, prefix='head-base')
+        target = dict(base_file=approved_key, node_id=node, output_key='images', index=0)
+        submitted = SimpleNamespace(task_type='image-upscale', project=str(self.owner), segment_plan=None,
+                                    image_plan={'adapter': 'technical', 'business_result': plan},
+                                    uploads=uploads, outputs=[SimpleNamespace(**target)], workflow=workflow)
+        business_results.validate_image_adoption(submitted)
+        plan['review'] = 'R999'
+        with self.assertRaisesRegex(ValueError, '审阅通过'):
+            business_results.validate_image_adoption(submitted)
+        plan['review'] = 'R001'
+        record = self.asset/'执行记录'/'E002'
+        record.mkdir(parents=True)
+        folder = record.relative_to(self.owner).as_posix()
+        manifest = self.asset/'隔离超分任务.json'
+        task = dict(task_type='image-upscale', record_dir=folder, uploads=uploads,
+                    outputs=[target], image_plan={'business_result': plan})
+        manifest.write_text(json.dumps({'tasks': [task]}))
+        records.resources.write_json(record/'实际请求.json', {'prompt': workflow})
+        out = Path(self.f.temp.name)/'rtx.png'
+        Image.new('RGB', (3832, 1640), 'white').save(out)
+        output = records.resources.register(self.owner, out, key='rtx', origin='process', parent=approved, producer=folder)
+        report = dict(task_id='task-E002', recorded_at=TIME, status='registered', items=[{'path': output['file']}])
+        report_path = record/'结果收尾报告.json'
+        records.resources.write_json(report_path, report)
+        records.finish(self.owner, plan, report, report_path)
+        self.assertFalse(model_detail(self.f.root, 'M001', self.f.api)['headShoulderBase'])
+        with self.assertRaisesRegex(ValueError, '同源校准头肩底图'):
+            records.register_available(self.f.root, doc, '隔离批准')
+        for _ in range(2):
+            records.register_head_base(self.f.root, doc, manifest, 'E002', 'R001', '隔离复核通过')
+        detail = model_detail(self.f.root, 'M001', self.f.api)['headShoulderBase']
+        self.assertTrue(detail['readyForLook'])
+        self.assertEqual(detail['resource'], output['resource_id'])
+        self.assertEqual(detail['version'], output['version'])
+        self.assertEqual(detail['media']['originalDimensions'], [3832, 1640])
+        self.assertEqual(len(records.rows(doc.read_text(), '关联资料')), 1)
+        self.assertEqual(len(records.rows(doc.read_text(), '参考版本')), 2)
+        self.assertEqual(records.register_available(self.f.root, doc, '隔离批准')['status'], '可用')
+        self.assertEqual(records.rows(doc.read_text(), '采用变更')[-1]['依据'], '隔离批准')
+        fixtures.add_row(doc, '审阅记录', ['R002', TIME, records.resource(self.owner, doc, output['file']),
+                                         '通过', '无', '旧处理版本'])
+        plan.update(review='R002')
+        plan['outputs'][0]['source'] = output['file']
+        with self.assertRaisesRegex(ValueError, '原生校准整图'):
+            records.validate(self.owner, plan, 1)
+
+    def director_brief(self):
+        self.f.plan()
+        script = self.f.project/'脚本.md'
+        script.write_text(script.read_text('utf-8').replace('| 画幅 | 待确定 |','| 画幅 | 9:16 |'), encoding='utf-8')
+        _, _, ref = self.f.resource(kind='image', shared=True, key='look')
+        bind_reference(self.f.root, self.f.project.name, 'look', ref['resource_id'], ref['version'])
+        return {'shots': [{'shot': shot, 'sketch': '人物转身', 'action': '面向镜头'}
+                          for shot in ('SH001', 'SH002')],
+                'references': [{'slot': '造型', 'key': 'look'}]}
+
+    def test_prepare_director_sheet_rejects_used_and_pending_versions(self):
+        brief = self.director_brief()
+        project = self.f.project
+        script = project/'脚本.md'
+        script.write_text(script.read_text('utf-8').replace('| 脚本版本 | v01 |', '| 脚本版本 | v09 |'), encoding='utf-8')
+        fixtures.add_row(self.f.record, '执行记录', ['E001','图片生成','不适用','Imagegen','不适用',
+            '不适用','用户授权','未取得','未取得','未取得','已完成','无'])
+        _, reference, _ = self.f.resource(kind='image')
+        fixtures.add_row(self.f.record, '输出记录', ['E001','导演表/脚本v08/图表v01/候选1/第1页',reference])
+        before = self.f.record.read_bytes()
+        with self.assertRaisesRegex(ValueError, '已使用或已预留：v01'):
+            prepare(project, '脚本.md', brief, '用户授权', chart_version='v01')
+        self.assertEqual(self.f.record.read_bytes(), before)
+        self.assertEqual(list((project/'执行记录').iterdir()), [])
+        first = prepare(project, '脚本.md', brief, '用户授权')
+        self.assertEqual((first['source_version'], first['chart_version'], first['candidate']), ('v09','v02',1))
+        with self.assertRaisesRegex(ValueError, '已使用或已预留：v02'):
+            prepare(project, '脚本.md', brief, '用户授权', chart_version='v02')
+        second = prepare(project, '脚本.md', brief, '用户授权')
+        self.assertEqual((second['chart_version'], second['candidate']), ('v03',2))
+
+    def test_prepare_director_pages_match_registered_output(self):
+        brief = self.director_brief()
+        project = self.f.project
+        result = prepare(project, '脚本.md', brief, '用户授权', page_size=1)
+        self.assertEqual((result['source_version'],result['chart_version'],result['candidate']), ('v01','v01',1))
+        plan = json.loads(Path(result['plan']).read_text('utf-8'))
+        self.assertEqual(plan['shot_ids'], ['SH001','SH002'])
+        before = (project/'README.md').read_bytes()
+        for n, page in enumerate(result['pages'], 1):
+            manifest = Path(page['manifest'])
+            params = json.loads(manifest.read_text('utf-8'))
+            slot = f'导演表/脚本v01/图表v01/候选1/第{n}页'
+            self.assertEqual(params['business_result']['outputs'][0]['slot'], slot)
+            self.assertEqual((manifest.parent/params['plan']).resolve(), Path(result['plan']))
+            prompt = (manifest.parent/params['prompt_file']).read_text('utf-8')
+            self.assertIn(f'来源分镜版本：v01｜图表 v01｜第{n}／2张｜镜号范围：SH{n:03d}', prompt)
+            self.assertIn('手绘导演分镜表', prompt)
+            self.assertIn('每格画幅 9:16', prompt)
+            self.assertEqual(len(params['references']), 1)
+            self.assertIn('referenced_image_paths', page['call'])
+            source = Path(self.f.temp.name)/f'native-page{n}.png'
+            Image.new('RGB',(12,16),'white').save(source)
+            saved = records.native(self.f.root, manifest, source)
+            self.assertEqual(Path(saved['images'][0]['file']).read_bytes(), source.read_bytes())
+            records.native(self.f.root, manifest, source)
+        sheets = browser.director_sheets(state(project), self.f.api)
+        self.assertEqual([(row['version'],row['page'],row['adopted']) for row in sheets['candidates']],
+                         [('v01',1,False),('v01',2,False)])
+        self.assertEqual((project/'README.md').read_bytes(), before)
+
+    def test_native_rejects_director_slot_collision_before_import(self):
+        brief = self.director_brief()
+        project = self.f.project
+        result = prepare(project, '脚本.md', brief, '用户授权')
+        manifest = Path(result['pages'][0]['manifest'])
+        fixtures.add_row(self.f.record, '执行记录', ['E002','图片生成','不适用','Imagegen','不适用',
+            '不适用','用户授权','未取得','未取得','未取得','已完成','无'])
+        _, reference, _ = self.f.resource(kind='image')
+        fixtures.add_row(self.f.record, '输出记录', ['E002','导演表/脚本v08/图表v01/候选1/第1页',reference])
+        source = Path(self.f.temp.name)/'native-page.png'
+        Image.new('RGB',(12,16),'white').save(source)
+        before = self.f.record.read_bytes()
+        images = list((project/'资源/图片').rglob('*.png'))
+        with self.assertRaisesRegex(ValueError, '同一图表版本不能混用'):
+            records.native(self.f.root, manifest, source)
+        self.assertEqual(self.f.record.read_bytes(), before)
+        self.assertEqual(list((project/'资源/图片').rglob('*.png')), images)
+
+    def test_prepared_director_rejects_missing_frame_and_wrong_execution_page(self):
+        brief = self.director_brief()
+        project = self.f.project
+        script = project/'脚本.md'
+        ready = script.read_text('utf-8')
+        script.write_text(ready.replace('| 画幅 | 9:16 |','| 画幅 | 待确定 |'), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, '须填写实际画幅'):
+            prepare(project, '脚本.md', brief, '用户授权')
+        self.assertFalse(list((project/'执行记录').iterdir()))
+        script.write_text(ready, encoding='utf-8')
+        result = prepare(project, '脚本.md', brief, '用户授权', page_size=1)
+        manifest = Path(result['pages'][0]['manifest'])
+        params = json.loads(manifest.read_text('utf-8'))
+        output = params['business_result']['outputs'][0]
+        slot = output['slot']
+        source = Path(self.f.temp.name)/'wrong-page.png'
+        Image.new('RGB',(12,16),'white').save(source)
+        before = self.f.record.read_bytes()
+        for changed in (slot.replace('图表v01','图表v02'), slot.replace('第1页','第2页'), '普通图片'):
+            with self.subTest(slot=changed):
+                output['slot'] = changed
+                manifest.write_text(json.dumps(params), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, '计划页不一致'):
+                    records.native(self.f.root, manifest, source)
+        self.assertEqual(self.f.record.read_bytes(), before)
+        self.assertFalse(list((project/'资源/图片').rglob('*.png')))
+
     def test_upscale_adopts_once_and_preserves_prior_versions(self):
         doc=self.image_execution();_,first=self.image('first')
         report,path=self.report(self.owner,first,'E001');records.finish(self.owner,self.image_plan(doc,'E001'),report,path)
         old=records.resource(self.owner,doc,first['file'])
-        fixtures.add_row(doc,'审阅记录',['R001',TIME,old,'通过','无','用户批准'])
+        forward=old.replace('\\','/')
+        backward=forward.replace('/','\\')
+        fixtures.add_row(doc,'审阅记录',['R001',TIME,forward,'通过','无','用户批准'])
         self.image_execution('E002',True)
-        fixtures.add_row(doc,'输入记录',['E002','原图','不适用',old])
+        fixtures.add_row(doc,'输入记录',['E002','原图','不适用',backward])
         _,second=self.image('second',(24,32),first['resource_id'])
         plan=self.image_plan(doc,'E002');plan['outputs'][0].update(source=first['file'],previous='无')
         plan['adopt']={'document':str(doc.relative_to(self.owner)),'review':'R001'}
@@ -74,6 +270,116 @@ class ResultCompletionTests(unittest.TestCase):
         self.assertEqual(len(list((self.owner/'资源/图片').rglob('*.png'))),2)
         doc.write_text(doc.read_text().replace('| 通过 |','| 需修改 |'))
         with self.assertRaisesRegex(ValueError,'已通过'): records.finish(self.owner,plan,report,path)
+
+    def test_upscale_rejects_wrong_version_before_submission(self):
+        doc = self.image_execution('E002', True)
+        _, wrong = self.image('prior')
+        _, approved = self.image('approved', resource_id=wrong['resource_id'])
+        reviewed = records.resource(self.owner, doc, approved['file'])
+        fixtures.add_row(doc, '审阅记录', ['R001', TIME, reviewed, '通过', '无', '用户批准'])
+        fixtures.add_row(doc, '输入记录', ['E002', '2/image', '不适用', reviewed])
+        plan = self.image_plan(doc, 'E002')
+        plan['outputs'][0].update(source=approved['file'], previous='无')
+        plan['adopt'] = {'document': str(doc.relative_to(self.owner)), 'review': 'R001'}
+        _, workflow, uploads, node = assemble_rtx(self.owner/approved['file'], prefix='isolated')
+        upload, = uploads
+        target = SimpleNamespace(base_file=approved['file'], node_id=node, output_key='images', index=0)
+        data = SimpleNamespace(task_type='image-upscale', project=str(self.owner), segment_plan=None,
+                               image_plan={'adapter': 'technical', 'business_result': plan},
+                               outputs=[target], uploads=uploads, workflow=workflow)
+        before = doc.read_bytes()
+        business_results.validate(data)
+        self.assertEqual(doc.read_bytes(), before)
+        plan['outputs'][0]['source'] = wrong['file']
+        with self.assertRaisesRegex(ValueError, '批准对象必须'):
+            business_results.validate(data)
+        plan['outputs'][0]['source'] = approved['file']
+        upload['file'] = str(self.owner/wrong['file'])
+        with self.assertRaisesRegex(ValueError, '实际上传必须'):
+            business_results.validate(data)
+        upload['file'] = str(self.owner/approved['file'])
+        target.base_file = wrong['file']
+        with self.assertRaisesRegex(ValueError, '结果的来源版本必须'):
+            business_results.validate(data)
+        target.base_file = approved['file']
+
+        workflow['4'] = {'class_type': 'LoadImage', 'inputs': {'image': 'prior.png'}}
+        workflow['1']['inputs']['images'] = ['4', 0]
+        with self.assertRaisesRegex(ValueError, '超分必须为批准原图'):
+            business_results.validate(data)
+        workflow['1']['inputs']['images'] = ['2', 0]
+        workflow['3']['inputs']['images'] = ['4', 0]
+        with self.assertRaisesRegex(ValueError, '超分必须为批准原图'):
+            business_results.validate(data)
+        workflow['3']['inputs']['images'] = ['1', 0]
+        workflow.pop('4')
+        workflow['1']['inputs']['resize_type.scale'] = 3
+        with self.assertRaisesRegex(ValueError, 'RTX 2 倍'):
+            business_results.validate(data)
+        workflow['1']['inputs']['resize_type.scale'] = 2
+        with self.assertRaisesRegex(ValueError, '须填写 previous'):
+            plan['outputs'][0].pop('previous')
+            business_results.validate(data)
+        plan['outputs'][0]['previous'] = '无'
+
+        from backend.services.comfy_tasks import TaskStore
+        from backend.services import execution_checks
+        import comfyui_client
+        document = doc.read_text('utf-8')
+        data.record_dir = str(doc.parent)
+        data.record_format = 'legacy'
+        data.title = '隔离超分'
+        data.thread_id = 'isolated'
+        data.desktop = SimpleNamespace(caller_thread='isolated')
+        data.url = 'http://127.0.0.1:8188'
+        data.timeout = 30
+        data.image_plan['images'] = [{'path': '生成结果/超分.png', 'width': 24, 'height': 32}]
+        store = SimpleNamespace(client=comfyui_client, portable_input=lambda task: {'title': task.title},
+                                remote_urls=lambda: [data.url])
+        prepared = {'ok': True, 'prepared_input': execution_checks.basis(store, data),
+                    'sources': execution_checks.sources(data), 'new_task_ready': True, 'segments': {}}
+        self.assertTrue(execution_checks.prepare_report(store, data, previous=prepared)['reused'])
+        execution_checks.write_report(data, prepared)
+        doc.write_text(document.replace('| 通过 |', '| 需修改 |'), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, '已通过的原审阅'):
+            TaskStore.validate_registration(store, data)
+        with self.assertRaisesRegex(ValueError, '已通过的原审阅'):
+            execution_checks.check_prepared(store, data)
+
+        other = records.resource(self.owner, doc, wrong['file'])
+        doc.write_text(document.replace(f'| 2/image | 不适用 | {reviewed} |',
+                                        f'| 2/image | 不适用 | {other} |'), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, '处理来源未登记'):
+            execution_checks.prepare_report(store, data, previous=prepared)
+        self.assertFalse(records.rows(doc.read_text('utf-8'), '当前采用'))
+
+        changed = records.put(document, '当前采用', ['用途'],
+                              {'用途': '正面面部', '资源引用': other, '采用依据': '隔离前次采用', '采用时间': TIME})
+        doc.write_text(changed, encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, '清单中的当前采用'):
+            business_results.validate(data)
+        _, output = self.image('upscaled', (24,32), approved['resource_id'])
+        report, path = self.report(self.owner, output, 'E002')
+        with self.assertRaisesRegex(ValueError, '当前采用已改变'):
+            records.finish(self.owner, plan, report, path)
+        self.assertEqual(doc.read_text('utf-8'), changed)
+        plan['outputs'][0]['previous'] = other.replace('\\','/')
+        business_results.validate(data)
+        target.path = str(self.owner/output['file'])
+        workflow['3']['inputs']['images'] = ['2', 0]
+        with self.assertRaisesRegex(ValueError, '超分必须为批准原图'):
+            business_results.finish(data, report, path)
+        self.assertEqual(doc.read_text('utf-8'), changed)
+        report['status'] = 'registered'
+        path.write_text(json.dumps(report), encoding='utf-8')
+        manifest = doc.parent/'恢复清单.json'
+        manifest.write_text(json.dumps({'tasks': [{'record_dir': '.', 'workflow': workflow,
+            'uploads': uploads, 'outputs': [vars(target)], 'image_plan': data.image_plan}]}), encoding='utf-8')
+        args = ['chloe_result_records', 'finish', '--owner', str(self.owner), '--manifest', str(manifest),
+                '--task-index', '0', '--report', str(path)]
+        with patch.object(sys, 'argv', args), self.assertRaisesRegex(ValueError, '超分必须为批准原图'):
+            records.main()
+        self.assertEqual(doc.read_text('utf-8'), changed)
 
     def video_entry(self,identity,execution,stage,upstream=None):
         self.f.candidate(identity,execution,stage=stage,output=False)

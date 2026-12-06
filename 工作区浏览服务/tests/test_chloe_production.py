@@ -82,6 +82,136 @@ class ChloeProductionTests(unittest.TestCase):
         initialize_video(self.root,'V001','隔离演示')
         self.assertEqual(state(self.project)['rounds'],{})
 
+    def test_summary_defers_candidate_context_until_it_is_requested(self):
+        self.plan()
+        self.candidate('P001', 'E001')
+        self.candidate('P002', 'E002')
+        self.rounds([self.round(1, [('P001', 'E001'), ('P002', 'E002')])])
+        with patch.object(browser, 'context_for', side_effect=AssertionError('eager prompt context')):
+            detail = browser.detail(self.projects, self.project.name, self.api, 'V001', summary=True)
+        summary = production.summary(detail, '/detail', None, 'test')
+        self.assertTrue(summary['segments']['whole'][0]['videos'][0]['contextUrl'])
+        with patch.object(browser, 'context_for', wraps=browser.context_for) as read_context:
+            browser.detail(self.projects, self.project.name, self.api, 'V001')
+            self.assertEqual(read_context.call_count, 2)
+
+    def test_list_duration_uses_latest_postproduction_output_without_full_detail(self):
+        from backend.chloe_production import video_card
+        self.plan()
+        self.candidate('P001', 'E001')
+        self.candidate('P002', 'E002')
+        output, _, _ = self.candidate('P001', 'E003', stage='后处理')
+        metadata = output.with_name('版本信息.json')
+        data = json.loads(metadata.read_text())
+        data['facts']['duration_seconds'] = 7.25
+        resources.write_json(metadata, data)
+        self.rounds([self.round(1, [('P001', 'E001'), ('P002', 'E002')]),
+                     {'number': 2, 'created_at': '2026-11-19T00:00:00+08:00', 'note': '隔离剪辑',
+                      'base_round': 1, 'postproduction': {'kind': '剪辑', 'execution': 'E003', 'slot': 'P001视频'}}])
+        space = SimpleNamespace(root=self.root, projects=self.projects, production_adapter='chloe-production')
+        with patch.object(browser, 'detail', side_effect=AssertionError('full detail on list')):
+            card = video_card(space, self.project.name)
+        self.assertEqual(card['durationSummary'], {'seconds': 7.25, 'estimated': False})
+    def test_local_edit_and_grade_play_exact_outputs_on_their_own_timeline(self):
+        self.plan()
+        self.candidate('P001','E001')
+        self.candidate('P002','E002')
+        source = self.round(1,[('P001','E001'),('P002','E002')])
+        paths = []
+        for number, kind in [(2, '剪辑'), (3, '调色')]:
+            execution = f'E{number+1:03d}'
+            path, reference, _ = self.resource(key=execution)
+            paths.append(path)
+            metadata = path.parent/'版本信息.json'
+            version = json.loads(metadata.read_text('utf-8'))
+            version['facts']['duration_seconds'] = 5
+            metadata.write_text(json.dumps(version, ensure_ascii=False), encoding='utf-8')
+            add_row(self.record, '执行记录', [execution,'视频处理','E001' if number==2 else 'E003','FFmpeg',
+                '不适用','不适用','隔离授权','未取得','未取得','2026-11-07T12:00:00+08:00','已完成','送审'])
+            add_row(self.record, '输出记录', [execution, '整场视频', reference])
+            entry = {'number':number,'created_at':source['created_at'],'note':'隔离送审','base_round':number-1,
+                     'postproduction':{'kind':kind,'execution':execution,'slot':'整场视频'}}
+            if number == 2:
+                edit = entry
+            else:
+                grade = entry
+        _, comparison, _ = self.resource(key='compare')
+        grade['review_outputs'] = [{'label':'调色前后对照','resource':comparison}]
+        self.rounds([source, edit, grade])
+        detail = browser.detail(self.projects,self.project.name,self.api,'V001')
+        original, edited, graded = detail['sceneRounds']['whole']
+        self.assertNotIn('songssx',original)
+        self.assertEqual(detail['productionWorkflows'],['aimixer'])
+        for item, path in zip([edited, graded], paths, strict=True):
+            self.assertEqual(item['songssx']['video']['key'],path.relative_to(self.project).as_posix())
+            self.assertEqual(item['songssx']['segments'],[])
+            self.assertEqual(item['segments'][0]['duration'],5)
+            self.assertEqual(item['segments'][0]['videos'],[])
+            self.assertEqual(browser.round_videos(state(self.project),item['number'])[0][0],path)
+            self.assertEqual(item['script'],original['script'])
+        self.assertIn('来源第2轮', graded['note'])
+        self.assertEqual([v['name'] for v in graded['reviewOutputs']],['调色前后对照'])
+        self.assertEqual(edited['reviewOutputs'],[])
+        interpolated_path, interpolated_ref, _ = self.resource(key='E005')
+        metadata = interpolated_path.parent/'版本信息.json'
+        version = json.loads(metadata.read_text('utf-8'))
+        version['facts'].update(duration_seconds=5, fps=60)
+        metadata.write_text(json.dumps(version, ensure_ascii=False), encoding='utf-8')
+        add_row(self.record, '执行记录', ['E005','视频处理','E004','RIFE',
+            '不适用','不适用','隔离授权','未取得','未取得','2026-11-07T12:00:00+08:00','已完成','60fps送审'])
+        add_row(self.record, '输出记录', ['E005','补帧整片',interpolated_ref])
+        interpolated = {'number':4, 'created_at':source['created_at'], 'note':'分段补到60fps后合片',
+                        'base_round':3, 'postproduction':{'kind':'补帧','execution':'E005','slot':'补帧整片'}}
+        for kind in ('补帧', '音频'):
+            interpolated['postproduction']['kind'] = kind
+            self.rounds([source, edit, grade, interpolated])
+            result = browser.detail(self.projects,self.project.name,self.api,'V001')['sceneRounds']['whole'][-1]
+            self.assertIn(f'{kind} · 来源第3轮',result['note'])
+            self.assertEqual(result['songssx']['video']['key'],interpolated_path.relative_to(self.project).as_posix())
+            self.assertEqual(result['segments'][0]['duration'],5)
+            self.assertEqual(result['songssx']['segments'],[])
+            self.assertEqual(browser.round_videos(state(self.project),4)[0][0],interpolated_path)
+        for change, message in [({'base_round':3},'来源轮次'),
+                                ({'postproduction':edit['postproduction']},'已登记轮次')]:
+            self.rounds([source, edit, {**grade, **change}])
+            with self.assertRaisesRegex(ValueError,message):
+                state(self.project)
+
+    def test_edit_cuts_seek_and_keep_notes_in_the_edit_round(self):
+        self.plan()
+        self.candidate('P001', 'E001')
+        self.candidate('P002', 'E002')
+        source = self.round(1, [('P001', 'E001'), ('P002', 'E002')])
+        video, reference, _ = self.resource(key='edit')
+        metadata = video.parent/'版本信息.json'
+        version = json.loads(metadata.read_text('utf-8'))
+        version['facts']['duration_seconds'] = 5
+        metadata.write_text(json.dumps(version), encoding='utf-8')
+        params = self.project/'剪辑参数.json'
+        params.write_text(json.dumps({'fps': 24, 'frames': 120, 'cuts': [30, 72]}))
+        add_row(self.record, '执行记录', ['E003','视频处理','E001','FFmpeg','不适用',
+                '[剪辑](<剪辑参数.json>)','隔离授权','未取得','未取得','未取得','已完成','送审'])
+        add_row(self.record, '输出记录', ['E003', '整片', reference])
+        edit = {'number': 2, 'base_round': 1, 'created_at': source['created_at'], 'note': '剪辑送审',
+                'postproduction': {'kind': '剪辑', 'execution': 'E003', 'slot': '整片'}}
+        self.rounds([source, edit])
+        view = browser.detail(self.projects,self.project.name,self.api,'V001')['sceneRounds']['whole'][1]
+        intervals = view['songssx']['segments']
+        self.assertEqual([(s['start'],s['end']) for s in intervals], [(0,1.25),(1.25,3),(3,5)])
+        self.assertEqual([s['id'] for s in intervals], [s['id'] for s in view['segments']])
+        note = NoteChange(segment='P002',stage='后处理',run='R002',roundNumber=2,text='接点提前',
+                          expectedText='',fileRevision=view['songssx']['video']['fileRevision'])
+        changes = ExportChanges(notes=[note], rounds=[])
+        identities = {(2,'P002','后处理','R002')}
+        browser.validate_notes(self.project,'V001',identities,changes)
+        store = ProjectReviewNotes()
+        store.save(browser.notes_path(self.project),changes)
+        self.assertEqual(store.read(browser.notes_path(self.project)).notes[note.key()].text, '接点提前')
+        check(self.project)
+        note.roundNumber = 1
+        with self.assertRaises(ValueError):
+            browser.validate_notes(self.project,'V001',identities,changes)
+
     def published_record(self):
         (self.project/'成片/隔离成片.webm').write_bytes((Path(__file__).parents[1]/'frontend/public/component-samples/video.webm').read_bytes())
         add_row(self.project/'README.md','发布记录',['P001','[成片](<成片/隔离成片.webm>)','不适用','不适用','隔离发布文案','无','不适用','不适用',
@@ -165,6 +295,34 @@ class ChloeProductionTests(unittest.TestCase):
         self.assertEqual(check_workspace(self.root,only=script)['errors'],[])
         self.assertEqual(state(self.project)['plan']['P001']['duration'],0.3)
 
+    def test_continuous_shot_covers_two_planned_segments(self):
+        self.plan()
+        script = self.project/'脚本.md'
+        original = script.read_text()
+        text = original.replace('| P001 | SH001 | 5 |\n| P002 | SH002 | 4 |',
+                                '| P001 | SH001 | 10 |\n| P002 | SH001、SH002 | 9 |')
+        text = text.replace('00:00-00:05秒','00:00–00:14').replace('**时长**：5秒','**时长**：14秒')
+        text = text.replace('00:00-00:04秒','00:14–00:19').replace('**时长**：4秒','**时长**：5秒')
+        script.write_text(text.replace('| 计划时长秒 | 待确定 |','| 计划时长秒 | 19 |'))
+        self.assertEqual(check_workspace(self.root, only=script)['errors'], [])
+        planned = state(self.project)['plan']
+        self.assertEqual(planned['P002']['shotIds'], ['SH001','SH002'])
+        self.assertEqual([(r['start'],r['duration'],r['shotStart'],r['shotEnd']) for r in planned['P002']['shotRanges']],
+                         [(0,4,10,14),(4,5,0,5)])
+        detail = browser.detail(self.projects,self.project.name,self.api,'V001')
+        self.assertTrue(detail['segmentPlanHasShotContinuations'])
+        current = detail['segments']['whole']
+        self.assertIn('SH001 0–10 秒',current[0]['scriptHtml'])
+        self.assertIn('SH001 10–14 秒',current[1]['scriptHtml'])
+        self.assertIn('SH002 0–5 秒',current[1]['scriptHtml'])
+        result = {'shots':[{'duration':None},{'duration':None}]}
+        browser.apply_script_timing(result,[],planned['P002'])
+        self.assertEqual([(shot['start'],shot['duration']) for shot in result['shots']],[(0,4),(4,5)])
+        for incorrectly in ('SH002', 'SH001、SH001、SH002', 'SH002、SH001'):
+            script.write_text(text.replace('| P002 | SH001、SH002 |','| P002 | '+incorrectly+' |'))
+            with self.assertRaisesRegex(ValueError,'镜号须按顺序对应本段实际覆盖'):
+                state(self.project)
+
     def test_script_document_before_generation_and_round_source(self):
         self.plan()
         script=self.project/'脚本.md'
@@ -184,6 +342,7 @@ class ChloeProductionTests(unittest.TestCase):
         self.assertIn('当前镜头',current['doc']['html'])
         self.assertEqual(current['doc']['url'],detail['script']['url'])
         self.assertEqual(detail['episodeRounds'],[])
+        self.assertNotIn('segmentPlanHasShotContinuations',detail)
         self.assertTrue(all(not item['videos'] for item in detail['segments']['whole']))
         self.assertEqual(set(self.project.rglob('*')),before)
         self.candidate('P001','E001');self.candidate('P002','E002')

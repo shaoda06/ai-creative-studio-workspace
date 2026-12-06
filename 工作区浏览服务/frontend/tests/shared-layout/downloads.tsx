@@ -33,6 +33,8 @@ export function DownloadsFixture() {
     <div className="prose"><FileActions url="/component-samples/image.svg?revision=7#chapter" downloadLabel="下载检查" /></div>
     <div style={{ maxWidth: 220 }}><DownloadControl label={'很长的下载文件名LongFilename'.repeat(6)} disabled /></div>
     <DownloadButton url="/component-samples/download-check.txt" label="打包检查" title="模拟资源" pack />
+    <DownloadButton appearance="link" url="/component-samples/image.svg" filename="image.svg" label="下载链接检查" title="模拟图片" />
+    <DownloadButton appearance="link" url={null} label="下载链接禁用检查" title="暂无文件" />
     <QueryClientProvider client={downloadClient}>
       <SceneDownloads project="fixture-only" episode="片头" scene="C002" revision={0} />
     </QueryClientProvider>

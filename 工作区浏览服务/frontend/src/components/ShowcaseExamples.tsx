@@ -1,4 +1,4 @@
-import { AudioReferenceCard } from './AudioReferenceCard';
+import { AudioReferenceCard, formatAudioDuration } from './AudioReferenceCard';
 import { FullscreenImage } from './FullscreenImage';
 import { useCallback, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -7,6 +7,7 @@ import './EpisodeProduction.css';
 import type { FileItem, SegmentVideo as VideoItem } from '../api';
 import { Document, FileTree, Groups, Preview, PreviewContext, Result, Rich } from '../components';
 import { SearchField } from './SearchField';
+import { useNotify } from './Notifications';
 import { Switch } from './Switch';
 import { PageHeader } from './PageHeader';
 import { EpisodeTitleStatus } from './EpisodeTitleStatus';
@@ -56,6 +57,7 @@ const sampleDoc = { html: '<h2 id="sample-text">正文与代码</h2><p>这是一
 const liveStatusDoc = { html: '<h2 id="sample-status">示例作品</h2><p>制作状态：作品状态</p>' };
 
 export function ShowcaseExamples({ category }: { category: string }) {
+  const notify = useNotify();
   const [text, setText] = useState('');
   const [breadcrumbActions, setBreadcrumbActions] = useState<HTMLDivElement | null>(null);
   const [search, setSearch] = useState('');
@@ -137,9 +139,10 @@ export function ShowcaseExamples({ category }: { category: string }) {
           { kind: 'group', name: '分平台', children: [{ kind: 'video', name: '示例竖屏版本.webm', url: video.url }] },
           { kind: 'group', name: '待导出空目录', children: [] }]} />
       </ComponentExample>
-      <ComponentExample title="原文件与下载" rule="下载统一使用描边加图标，14px文字、4px图文间距、7px圆角和相同内边距；准备中替换为转圈图标，禁用状态降低透明度。查看和下载使用固定示例文本。下载会保存component-sample.txt，不读取项目文件；支持自定义文案、仅下载及整行居中。图片预览使用居中的仅下载规格，其他文件默认保留查看和下载。" usage="文件目录、资料卡、制作资源下载">
+      <ComponentExample title="原文件与下载" rule="常规下载使用描边和图标，准备中显示转圈图标。元数据同行可使用下划线链接，下载中保留文案并显示公共进度。示例使用固定文件，支持自定义文案、仅下载及整行居中。" usage="文件目录、资料卡、制作资源下载、Chloe 发布媒体">
         <div className="component-demo-row"><Original url={fileUrl} label="示例原文件" /><FileActions url={fileUrl} /></div>
         <DownloadButton url={fileUrl + '?download=true'} label="下载示例文件" title="组件示例文件" />
+        <DownloadButton appearance="link" url={fileUrl + '?download=true'} label="下载" title="链接样式示例文件" />
         <FileActions url={fileUrl} downloadOnly centered />
         <FileActions url={fileUrl} viewLabel="查看原图" downloadLabel="下载原图" />
         <DownloadButton url={null} file={{ text: "本地导出示例。\n", name: "component-export.md", type: "text/markdown;charset=utf-8" }} label="下载本地导出示例" title="本地导出示例" />
@@ -192,7 +195,8 @@ export function ShowcaseExamples({ category }: { category: string }) {
           </div>
         </PreviewContext.Provider>
       </ComponentExample>
-      <ComponentExample title="含补充信息的图片卡片" rule="children插槽放在原卡片边框内，承载调用方的元信息与操作；不传入时保持原卡片。" usage="Chloe资源库">
+      <ComponentExample title="含补充信息的图片卡片" rule="入口卡片可通过 entryNote 展示一行补充数据。children 插槽用于卡片内部的附加操作。" usage="Chloe公用资产、资源库">
+        <AssetMediaCard title="入口卡片示例" item={imageRecord} revision={1} entry entryNote="被 2 条作品采用" />
         <AssetMediaCard title="资源版本示例" item={imageRecord} revision={1} compact showVersion={false}>
           <p>IMG-DEMO@V001 · 共用资源</p><LinkButton onClick={() => setPreview(imageDetails)}>详情</LinkButton>
         </AssetMediaCard>
@@ -205,24 +209,42 @@ export function ShowcaseExamples({ category }: { category: string }) {
         <AssetMediaCard title="外层已命名的采用图" item={imageRecord} revision={1} formal hideTitle />
         <AssetMediaCard title="外层已命名的空图片" item={{emptyLabel:'尚未采用图片'}} revision={1} formal hideTitle />
       </ComponentExample>
-      <ComponentExample title="只显示尺寸的图片卡片" rule="showFileActions与showVersion可分别关闭文件操作与版本字段。卡面加载缩略图时，尺寸读取原图数据，点开预览读取原图。" usage="Chloe 模特、造型与图片资产详情的采用图">
+      <ComponentExample title="只显示尺寸的图片卡片" rule="showFileActions 与 showVersion 可分别关闭文件操作和版本字段。尺寸优先读取原图数据，尺寸行与卡片标题使用同一字体样式。开启 showAspectRatio 后同时展示常用比例。" usage="Chloe 模特、造型、图片资产详情及成片封面">
         <AssetMediaCard title="仅保留尺寸的采用图" item={{media:{...thumbnailRecord.media,originalDimensions:[1280,720]},version:'V003'}} revision={1} formal hideTitle showFileActions={false} showVersion={false} />
+        <AssetMediaCard title="显示尺寸和比例的采用图" item={{media:{...thumbnailRecord.media,originalDimensions:[1440,1080]}}} revision={1} formal previewLayout="fixed" showAspectRatio showFileActions={false} showVersion={false} />
         <AssetMediaCard title="仅保留尺寸的空图片" item={{emptyLabel:'尚未采用图片'}} revision={1} formal hideTitle showFileActions={false} showVersion={false} />
+      </ComponentExample>
+      <ComponentExample fullWidth title="固定高度的媒体预览" rule="横竖图片、内嵌视频及空态沿用相同预览高度，底部保留一行尺寸或文件名。" usage="公共组件展示页示例">
+        <div className="asset-media-grid">
+          <AssetMediaCard title="固定预览图片" item={imageRecord} revision={1} hideTitle previewLayout="fixed" showFileActions={false} showVersion={false} />
+          <AssetMediaCard title="固定预览视频" item={{media:video}} revision={1} hideTitle previewLayout="fixed" showFileActions={false} showVersion={false} />
+          <AssetMediaCard title="固定预览空态" item={{emptyLabel:'尚未准备媒体'}} revision={1} hideTitle previewLayout="fixed" showFileActions={false} showVersion={false} />
+        </div>
+      </ComponentExample>
+      <ComponentExample fullWidth title="填满容器的媒体预览" rule="由外框确定卡片高度。图片、视频和空态填满同一空间，媒体按原比例显示。可右击图片或视频打开全屏。" usage="Chloe 发布资料右栏跟随左栏高度">
+        <div className="component-demo-fill-media">
+          <AssetMediaCard title="填充预览图片" item={imageRecord} revision={1} hideTitle previewLayout="fill" fullscreenPreview showPreviewCaption={false} showFileActions={false} showVersion={false} />
+          <AssetMediaCard title="填充预览视频" item={{media:video}} revision={1} hideTitle previewLayout="fill" fullscreenPreview showPreviewCaption={false} showFileActions={false} showVersion={false} />
+          <AssetMediaCard title="填充预览空态" item={{emptyLabel:'尚未准备媒体'}} revision={1} hideTitle previewLayout="fill" fullscreenPreview showPreviewCaption={false} showFileActions={false} showVersion={false} />
+        </div>
       </ComponentExample>
       <ComponentExample title="按比例展示的图片卡片" rule="aspectRatio为数字时使用指定比例，有图与空态同高。natural按原图比例铺满宽度，无图时使用默认占位高度。" usage="Chloe共用资产入口封面、参考图、正式图及其他版本">
         <AssetMediaCard title="16:9图片区域" item={imageRecord} revision={1} formal hideTitle aspectRatio={16 / 9} />
         <AssetMediaCard title="16:9空图片区域" item={{emptyLabel:'尚未采用图片'}} revision={1} formal hideTitle aspectRatio={16 / 9} />
         <AssetMediaCard title="按原图比例展示" item={imageRecord} revision={1} formal hideTitle aspectRatio="natural" />
       </ComponentExample>
-      <ComponentExample title="入口图片卡片" rule="entry规格只显示单行名称与图片区域，长标题省略并可悬停查看完整名称；隐藏尺寸、版本、说明和底部操作。有缩略图地址时用它展示卡面，预览和下载使用原图。entry传入to时整卡作为链接。" usage="Chloe模特、发型、服装、配饰与场景列表">
-        <AssetMediaCard title="入口卡片长标题：用于检查名称只占一行且不会挤出卡片边界的完整示例名称" item={{ ...thumbnailRecord, scope: '入口规格不显示此说明', version: 'V003', recordUrl: '/component-samples/files/示例生成记录.md' }} revision={1} formal entry onDetails={() => setPreview(imageDetails)} />
-        <AssetMediaCard title="带声音的入口卡片长标题：试听按钮不会跳转" item={imageRecord} revision={1} entry to="/"
+      <ComponentExample title="入口图片卡片" rule="入口卡显示单行名称和图片。长标题省略，悬停可查看全名。传入 badge 时在标题旁显示状态，制作中用蓝色，可用用绿色。有缩略图时用它展示卡面，预览和下载使用原图。传入 to 时点击卡片进入详情。" usage="Chloe 模特、造型、发型、服装、配饰和场景列表">
+        <AssetMediaCard title="入口卡片长标题：用于检查名称只占一行且不会挤出卡片边界的完整示例名称" item={{ ...thumbnailRecord, scope: '入口规格不显示此说明', version: 'V003', recordUrl: '/component-samples/files/示例生成记录.md' }} revision={1} formal entry badge={{ label: '可用', tone: 'green' }} onDetails={() => setPreview(imageDetails)} />
+        <AssetMediaCard title="带声音的入口卡片长标题：试听按钮不会跳转" item={imageRecord} revision={1} entry to="/" badge={{ label: '可用', tone: 'green' }}
           titleActions={<AudioPreviewButton name="入口卡片声音" enabled playing={sound.playingId==='entry'} progress={sound.currentId==='entry' ? sound.progress : 0} onClick={()=>sound.toggle('entry',audio.url!)} />} />
         <AssetMediaCard title="未关联声音的入口卡片" item={{emptyLabel:'尚未采用图片'}} revision={1} entry to="/"
           titleActions={<AudioPreviewButton name="入口卡片声音" enabled={false} playing={false} progress={0} onClick={()=>{}} />} />
-        <AssetMediaCard title="入口卡片无图" item={{ emptyLabel: '尚未采用正面面部图' }} revision={1} entry to="/" />
+        <AssetMediaCard title="入口卡片无图" item={{ emptyLabel: '尚未采用正面面部图' }} revision={1} entry to="/" badge={{ label: '制作中', tone: 'blue' }} />
+        <AssetMediaCard title="底部可操作的入口卡片" item={imageRecord} revision={1} entry to="/">
+          <button type="button" onClick={() => notify('已操作示例卡片')}>操作示例卡片</button>
+        </AssetMediaCard>
       </ComponentExample>
-      <ComponentExample title="资源选择卡片与弹窗" rule="弹窗顶部可确认、关闭和筛选，列表滚动时顶部保持可见。卡片右上角可选择或取消，点击媒体区打开全屏预览。" usage="Chloe 套装装配、造型装配与视频装配">
+      <ComponentExample title="资源选择卡片与弹窗" rule="弹窗顶部可确认、关闭和筛选，列表滚动时顶部保持可见。卡片右上角可选择或取消，点击媒体区打开全屏预览。" usage="Chloe 套装装配、造型装配、姿态装配和视频装配">
         <button type="button" onClick={() => { setSelectedImage(''); setOnlyImages(false); setAssetPickerOpen(true); }}>打开资源选择示例</button>
         {assetPickerOpen && <AssetSelectionDialog title="资源选择示例" close={() => setAssetPickerOpen(false)}
           confirm={() => setAssetPickerOpen(false)} confirmDisabled={!selectedImage}
@@ -239,9 +261,11 @@ export function ShowcaseExamples({ category }: { category: string }) {
         <AssetMediaCard title="A001 · 已采用示例" item={{ ...thumbnailRecord, version: 'V002' }} revision={1} formal compact />
         <AssetMediaCard title="A002 · 无图示例" item={{}} revision={1} compact />
       </ComponentExample>
-      <ComponentExample title="音视频卡片与试听" rule="试听播放2秒轻提示音，可暂停；视频入口打开公共预览。无音频时按钮禁用。" usage="参考音视频、人物音色">
-        <ReferenceMediaCard item={{ kind: 'reference', name: audio.name, media: audio, approvalHtml: '<span class="status-badge status-gray">示例</span>' }} audio playing={sound.playingId === 'sample'} progress={sound.progress} onPlay={() => sound.toggle('sample', audio.url!)} onSelect={() => setPreview(audio)} />
-        <ReferenceMediaCard item={{ kind: 'reference', name: video.name, media: video }} audio={false} playing={false} progress={0} onPlay={() => setPreview(video)} onSelect={() => setPreview(video)} />
+      <ComponentExample title="音视频卡片与试听" rule="试听播放 2 秒轻提示音，可暂停。卡片可显示时长和分类标签。视频入口打开公共预览。无音频时按钮禁用。" usage="参考音视频、Chloe 共用声音">
+        <ReferenceMediaCard item={{ kind: 'reference', name: audio.name, media: audio }} audio
+          metadata={<><span>{formatAudioDuration(2)}</span><span className="status-badge status-blue">背景音乐</span></>}
+          playing={sound.playingId === 'sample'} progress={sound.progress} onPlay={() => sound.toggle('sample', audio.url!)} onSelect={() => setPreview(audio)} />
+        <ReferenceMediaCard item={{ kind: 'reference', name: video.name, media: video, approvalHtml: '<span class="status-badge status-gray">示例</span>' }} audio={false} playing={false} progress={0} onPlay={() => setPreview(video)} onSelect={() => setPreview(video)} />
         <FileActions url={video.url} downloadOnly />
         <AudioPreviewButton name="缺少参考音频的示例" enabled={false} playing={false} progress={0} onClick={() => {}} />
       </ComponentExample>
@@ -249,7 +273,7 @@ export function ShowcaseExamples({ category }: { category: string }) {
         <button onClick={() => setVideoOnlyPreview(true)}>打开仅播放预览</button><FileActions url={video.url} downloadOnly />
         {videoOnlyPreview && <Preview project="" item={video} revision={1} close={() => setVideoOnlyPreview(false)} />}
       </ComponentExample>
-      <ComponentExample title="紧凑声音参考" rule="标题、公共试听按钮与右侧时长同排；长标题省略并提供完整提示，时长未知显示未取得。" usage="Chloe声音当前采用、其他版本与模特声音信息">
+      <ComponentExample title="紧凑声音参考" rule="标题、试听按钮与右侧时长同排。秒数保留两位小数，有整分钟时显示分钟。长标题省略并提供完整提示，时长未知显示未取得。" usage="Chloe声音当前采用、其他版本与模特声音信息">
         <AudioReferenceCard name="AUD-SAMPLE@V001" duration={4} playing={sound.playingId==='reference'} progress={sound.currentId==='reference' ? sound.progress : 0} onPlay={()=>sound.toggle('reference',audio.url!)} />
         <AudioReferenceCard name="长声音标题用于检查容器边界LongAudioReferenceLongAudioReference@V002" duration={null} playing={sound.playingId==='long-reference'} progress={sound.currentId==='long-reference' ? sound.progress : 0} onPlay={()=>sound.toggle('long-reference',audio.url!)} />
       </ComponentExample>

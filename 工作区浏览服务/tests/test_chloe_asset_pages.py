@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
 
+from backend import chloe_asset_adoptions
 from backend.chloe_asset_pages import AssetPage, AssetRow, asset_page, respond_asset_page
 
 
@@ -13,7 +14,7 @@ class ChloeAssetPagesTests(unittest.TestCase):
     def test_etag_only_revalidates_the_requested_page_and_filters(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
-            space = SimpleNamespace(api='/example')
+            space = SimpleNamespace(api='/example', root=root)
             app = FastAPI()
             rows = [
                 AssetRow('C001', lambda: {'id': 'C001'}, '制作中'),
@@ -24,17 +25,41 @@ class ChloeAssetPagesTests(unittest.TestCase):
             def listing(request: Request, options: AssetPage = Depends()):
                 return respond_asset_page(request, space, 'assets', options, lambda: rows, folders=[root])
 
+            app.include_router(chloe_asset_adoptions.router)
+
+            @app.middleware('http')
+            async def project(request, call_next):
+                request.state.workspace_space = SimpleNamespace(root=root, view='chloe-commerce')
+                return await call_next(request)
+
             with TestClient(app) as client:
                 url = '/assets?page=1&page_size=1'
                 first = client.get(url)
-                self.assertEqual(first.json()['items'], [{'id': 'C001'}])
+                self.assertEqual(first.json()['items'], [{'id': 'C001', 'adoptionCount': 0}])
                 headers = {'If-None-Match': first.headers['etag']}
                 self.assertEqual(client.get(url, headers=headers).status_code, 304)
                 for other in ('/assets?page=2&page_size=1', url + '&available=true'):
                     response = client.get(other, headers=headers)
                     self.assertEqual(response.status_code, 200)
-                    self.assertEqual(response.json()['items'], [{'id': 'C002'}])
+                    expected = {'id': 'C002'} if 'available=true' in other else {'id': 'C002', 'adoptionCount': 0}
+                    self.assertEqual(response.json()['items'], [expected])
                 self.assertEqual(client.get('/assets?ids=C002', headers=headers).json(), [{'id': 'C002'}])
+
+                work = root/'projects/V001-测试'
+                work.mkdir(parents=True)
+                (work/'README.md').write_text('# 测试视频', 'utf-8')
+                record = work/'制作记录.md'
+                record.write_text('## 执行记录\n\n| 执行状态 |\n| --- |\n| 已完成 |\n', 'utf-8')
+
+                with self.assertLogs('backend.chloe_asset_adoptions', level='WARNING'):
+                    unreadable = client.get(url, headers=headers)
+                self.assertEqual(unreadable.status_code, 200)
+                self.assertEqual(unreadable.json()['items'], [{'id': 'C001'}])
+                self.assertEqual(client.get('/asset-adoptions?asset=C001').status_code, 409)
+                record.write_text('# 已修复', 'utf-8')
+                restored = client.get(url, headers={'If-None-Match': unreadable.headers['etag']})
+                self.assertEqual(restored.status_code, 200)
+                self.assertEqual(restored.json()['items'], [{'id': 'C001', 'adoptionCount': 0}])
 
     def test_filters_count_the_whole_catalog_and_only_build_the_current_page(self):
         built = []

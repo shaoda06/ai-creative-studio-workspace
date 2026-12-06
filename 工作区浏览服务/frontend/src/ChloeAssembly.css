@@ -1,4 +1,5 @@
 .chloe-assembly{display:grid;gap:24px}
+.chloe-assembly-navigation{display:flex;align-items:center;justify-content:space-between;gap:16px}
 .chloe-assembly h2{margin:0 0 10px;font-size:18px}
 .chloe-assembly-main,.chloe-assembly-summary{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,7fr);column-gap:20px}
 .chloe-assembly-main{grid-template-rows:repeat(4,auto);row-gap:8px}
@@ -17,8 +18,18 @@
 .chloe-assembly-model-images .chloe-assembly-preview>.muted{display:grid;align-items:center;min-height:190px}
 .chloe-assembly-accessory-heading{display:flex;align-items:baseline;gap:12px}
 .chloe-assembly-accessories{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;align-items:stretch}
+.chloe-assembly-selected-card{position:relative;display:grid;min-width:0}
+.chloe-assembly-floating-remove{position:absolute;z-index:1;inset-block-start:-6px;inset-inline-end:-6px;display:grid;place-items:center;width:28px;height:28px;padding:0;border-radius:50%;font-size:20px;line-height:1}
+.chloe-assembly-selected-card[draggable=true]{cursor:grab}
+.chloe-assembly-selected-card[data-drop-target]{outline:2px solid var(--green);outline-offset:2px;border-radius:8px}
 .chloe-assembly-garments{--garment-gap:12px;container-type:inline-size;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--garment-gap)}
+.chloe-assembly-accessories.chloe-assembly-poses,.asset-media-grid.chloe-assembly-poses{grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
+.chloe-pose-selection-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:10px}
+.chloe-pose-selection-heading h2{margin:0}
+.chloe-pose-random-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-inline-start:auto}
+.chloe-pose-random-count{width:6rem;min-width:0}
 .chloe-assembly-add{display:grid;justify-items:center;align-content:center;gap:4px;min-height:140px;border-style:dashed}
+.chloe-assembly-poses>.chloe-assembly-add{aspect-ratio:3/4}
 /* Match the expected height of a 4:3 image card, including its title and padding. */
 .chloe-assembly-garments>.chloe-assembly-add{min-height:calc((100cqw - 2 * var(--garment-gap)) / 4 + 55px)}
 .chloe-assembly-add>span{font-size:28px;line-height:1}

@@ -140,8 +140,8 @@ class ChloeDocumentsTest(unittest.TestCase):
             if index == 1:
                 with self.assertRaisesRegex(ValueError, '全身三视图原图'):
                     register_available(self.root, path, '用户批准登记 M001 为可用')
-        state = docs.asset_status(path, docs.read_document(self.root, *entry))
-        self.assertEqual((state['status'], state['missing_images']), ('制作中', []))
+        state = docs.registration_status(self.root, path, docs.read_document(self.root, *entry))
+        self.assertEqual((state['status'], state['missing_images']), ('制作中', ['同源校准头肩底图的超分登记']))
         with self.assertRaisesRegex(ValueError, '批准'):
             register_available(self.root, path, '未取得')
         original = path.read_text()
@@ -149,10 +149,9 @@ class ChloeDocumentsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '明确批准'):
             docs.read_document(self.root, *entry)
         path.write_text(original)
-        self.assertEqual(register_available(self.root, path, '用户批准登记 M001 为可用')['status'], '可用')
-        doc = docs.read_document(self.root, *entry)
-        self.assertEqual(len(docs.records(doc, '当前采用')), 2)
-        self.assertEqual(docs.records(doc, '采用变更')[0]['依据'], '用户批准登记 M001 为可用')
+        with self.assertRaisesRegex(ValueError, '同源校准头肩底图'):
+            register_available(self.root, path, '用户批准登记 M001 为可用')
+        self.assertEqual(path.read_text(), original)
 
     def test_parsed_values_keep_long_content_and_template_fields(self):
         path=self.video/'脚本.md'

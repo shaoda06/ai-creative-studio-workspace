@@ -357,21 +357,40 @@ try {
     assert.equal(await page.getByRole('dialog').locator('img').getAttribute('src'), '/component-samples/image.svg');
     await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click();
     const entryImageCards = showcase.locator('.asset-media-card-entry:not(.asset-media-card-selectable)');
-    assert.equal(await entryImageCards.count(), 4);
+    assert.equal(await entryImageCards.count(), 6);
+    const countedEntry = entryImageCards.filter({has:page.getByRole('heading',{name:'入口卡片示例',exact:true})});
+    assert.equal(await countedEntry.locator('.asset-media-field').textContent(),'被 2 条作品采用');
     for (const card of await entryImageCards.all()) {
       await contained(card, `${width}px / 入口图片卡片`);
       const title = await card.locator('h3').evaluate(el => ({height:el.getBoundingClientRect().height, lineHeight:parseFloat(getComputedStyle(el).lineHeight), ellipsis:getComputedStyle(el).textOverflow}));
       assert.ok(Math.abs(title.height-title.lineHeight)<=1);
       assert.equal(title.ellipsis,'ellipsis');
-      assert.equal(await card.locator('.asset-media-field,.asset-media-html-field,.asset-media-footer').count(),0);
+      assert.equal(await card.locator('.asset-media-html-field,.asset-media-footer').count(),0);
     }
-    assert.equal(await entryImageCards.locator('img').count(),2);
+    assert.equal(await entryImageCards.locator('.asset-media-field').count(),1);
+    assert.equal(await entryImageCards.locator('img').count(),4);
     assert.equal(await entryImageCards.locator('.asset-media-placeholder').count(),2);
+    for (const badge of await entryImageCards.locator('.status-badge').all()) {
+      await contained(badge, `${width}px / 入口图片卡片状态`);
+      assert.ok(await badge.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    }
+    assert.deepEqual(await entryImageCards.locator('.status-green').allTextContents(), ['可用', '可用']);
+    assert.deepEqual(await entryImageCards.locator('.status-blue').allTextContents(), ['制作中']);
     const entryLink=showcase.getByRole('link',{name:'入口卡片无图',exact:true});
     assert.equal(await entryLink.getAttribute('href'),'/');
     assert.equal(await entryLink.locator('button,a').count(),0);
-    assert.equal(await entryImageCards.first().locator('img').getAttribute('src'), '/component-samples/image.svg?thumbnail=sample');
-    await entryImageCards.first().getByRole('button').click();
+    const entryWithFooter = entryImageCards.filter({hasText:'底部可操作的入口卡片'});
+    const footerAction = entryWithFooter.getByRole('button',{name:'操作示例卡片',exact:true});
+    const footerBounds = await footerAction.boundingBox(), cardBounds = await entryWithFooter.boundingBox();
+    assert.ok(footerBounds.y + footerBounds.height <= cardBounds.y + cardBounds.height);
+    assert.equal(await entryWithFooter.locator('a button').count(),0);
+    const cardPage = page.url();
+    await footerAction.click();
+    await page.getByText('已操作示例卡片',{exact:true}).waitFor();
+    assert.equal(page.url(),cardPage);
+    const thumbnailEntry=entryImageCards.filter({has:page.getByRole('heading',{name:/^入口卡片长标题/})});
+    assert.equal(await thumbnailEntry.locator('img').getAttribute('src'), '/component-samples/image.svg?thumbnail=sample');
+    await thumbnailEntry.getByRole('button').click();
     const imageDownload = page.getByRole('dialog').getByRole('link',{name:'下载',exact:true});
     assert.equal(new URL(await imageDownload.getAttribute('href')).search, '?download=true');
     assert.equal(await page.getByRole('dialog').locator('img').getAttribute('src'), '/component-samples/image.svg');
@@ -473,6 +492,9 @@ try {
     await videoChoice.click();
     await confirmAsset.click();
     await assetDialog.waitFor({state:'detached'});
+    const referenceMetadata=showcase.locator('.reference-media-metadata');
+    assert.deepEqual(await referenceMetadata.locator(':scope > span').allTextContents(),['2.00秒','背景音乐']);
+    await contained(referenceMetadata, `${width}px / 参考媒体卡元信息`);
     const soundCards=showcase.locator('.audio-reference-card');
     assert.equal(await soundCards.count(),2);
     for(const soundCard of await soundCards.all()) {
@@ -482,6 +504,7 @@ try {
       assert.ok(duration.x>title.x+title.width);
       assert.ok((await soundCard.boundingBox()).height<70);
     }
+    assert.equal(await soundCards.first().locator('.audio-reference-card-duration').innerText(),'时长：4.00秒');
     assert.equal(await soundCards.last().locator('.audio-reference-card-duration').innerText(),'时长：未取得');
     await soundCards.first().getByRole('button').click();
     await soundCards.first().getByRole('button',{name:'暂停AUD-SAMPLE@V001',exact:true}).waitFor();
@@ -563,6 +586,41 @@ try {
     assert.equal(await dimensionsCard.locator('img').getAttribute('src'), '/component-samples/image.svg?thumbnail=sample');
     assert.equal(await dimensionsCard.locator('.file-entry-main').count(),0);
     await contained(dimensionsCard,`${width}px / 仅尺寸图片卡`);
+    const aspectCard=showcase.getByRole('article').filter({has:page.getByRole('heading',{name:'显示尺寸和比例的采用图',exact:true})});
+    const aspectCaption=aspectCard.locator('.asset-media-dimensions');
+    assert.match(await aspectCaption.innerText(), /^尺寸和比例：\s*1440 × 1080 · 4:3$/);
+    const typography=await aspectCard.locator('h3, .asset-media-dimensions, .asset-media-dimensions .field-label').evaluateAll(nodes=>
+      nodes.map(node=>{const style=getComputedStyle(node);return [style.fontFamily,style.fontSize,style.fontWeight,style.color];}));
+    assert.deepEqual(typography,[typography[0],typography[0],typography[0]]);
+    await contained(aspectCard,`${width}px / 尺寸和比例图片卡`);
+    const stableMediaHeights=[];
+    for (const name of ['固定预览图片','固定预览视频','固定预览空态']) {
+      const card=showcase.getByRole('article',{name,exact:true});
+      await contained(card,`${width}px / ${name}`);
+      stableMediaHeights.push((await card.boundingBox()).height);
+      assert.equal((await card.locator('.cover').boundingBox()).height,260);
+      assert.equal(await card.getByRole('button',{name:/^下载/}).count(),0);
+    }
+    assert.equal(new Set(stableMediaHeights).size,1);
+    const cardPlayer=showcase.getByRole('article',{name:'固定预览视频',exact:true}).locator('video');
+    await contained(cardPlayer,`${width}px / 固定预览视频播放器`);
+    assert.equal(await cardPlayer.getAttribute('controlslist'),'nodownload');
+    for (const name of ['填充预览图片','填充预览视频','填充预览空态']) {
+      const fill=showcase.getByRole('article',{name,exact:true});
+      const {height:cardHeight}=await fill.boundingBox();
+      const {height:frameHeight}=await fill.locator('.cover').boundingBox();
+      assert.equal(cardHeight,240);
+      assert.ok(frameHeight>0 && frameHeight<cardHeight);
+      await contained(fill,`${width}px / ${name}`);
+    }
+    const fillVideo=showcase.getByRole('article',{name:'填充预览视频',exact:true}).locator('video');
+    await contained(fillVideo,`${width}px / 容器内视频`);
+    const fillImage=showcase.getByRole('article',{name:'填充预览图片',exact:true});
+    await fillImage.locator('.cover').click({button:'right'});
+    const fillImagePreview=page.getByRole('dialog',{name:'填充预览图片',exact:true});
+    await fillImagePreview.getByRole('button',{name:'退出全屏看图'}).waitFor();
+    await page.keyboard.press('Escape');
+    await fillImagePreview.waitFor({state:'hidden'});
     const defaultCard=showcase.getByRole('article',{name:'外层已命名的采用图',exact:true});
     assert.equal(await defaultCard.getByText('文件：',{exact:true}).count(),1);
     assert.equal(await defaultCard.getByText('采用版本：',{exact:true}).count(),1);
@@ -692,6 +750,9 @@ try {
     await showcase.getByRole('button', { name: '按钮与切换', exact: true }).click();
     const linkExample = showcase.getByRole('button', { name: '链接操作示例', exact: true });
     await sameStyle(linkExample, taskLinkStyles[0], `${width}px / 公共下划线链接`);
+    const copyLink=showcase.getByRole('button',{name:'用链接按钮复制示例文字',exact:true});
+    await sameStyle(copyLink,taskLinkStyles[0],`${width}px / 链接复制按钮`);
+    assert.equal(await copyLink.innerText(),'复制');
     assert.equal(await showcase.getByRole('button', { name: '禁用链接示例', exact: true }).isDisabled(), true);
     await linkExample.focus(); await page.keyboard.press('Enter');
     await showcase.getByRole('status').filter({ hasText: '链接示例已点击' }).waitFor();

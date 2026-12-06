@@ -5,13 +5,23 @@ import { get } from './api';
 import { useChloeScope } from './chloeScope';
 import { useNotify } from './components/Notifications';
 
-interface AssetPage<T> { items: T[]; total: number; page: number; page_size: number; types: string[] }
-interface AssetFilters { available?: boolean; require_media?: boolean; form?: string }
+export const chloeAssetStatusBadges = {
+  制作中: { label: '制作中', tone: 'blue' },
+  可用: { label: '可用', tone: 'green' },
+} as const;
+export type ChloeAssetStatus = keyof typeof chloeAssetStatusBadges;
 
-function assetUrl(api: string, endpoint: string, filters: AssetFilters, page?: number, types: string[] = [], ids: string[] = []) {
+interface AssetPage<T> { items: T[]; total: number; page: number; page_size: number; types: string[] }
+interface AssetFilters { available?: boolean; require_media?: boolean; form?: string; page_size?: number; search?: string }
+export const poseAssetPageSize = 15;
+
+export function assetUrl(api: string, endpoint: string, { page_size, ...filters }: AssetFilters, page?: number, types: string[] = [], ids: string[] = []) {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(filters)) if (value) params.set(key, String(value));
-  if (page) params.set('page', String(page));
+  if (page) {
+    params.set('page', String(page));
+    if (page_size) params.set('page_size', String(page_size));
+  }
   for (const type of types) params.append('types', type);
   for (const id of ids) params.append('ids', id);
   return `${api}/${endpoint}?${params}`;
@@ -22,10 +32,10 @@ export function useAssetPage<T>(endpoint: string, page: number, filters: AssetFi
   const url = assetUrl(api, endpoint, filters, page, types);
   return useQuery({
     queryKey: ['chloe-asset-page', url],
-    queryFn: () => get<AssetPage<T>>(url),
+    queryFn: ({ signal }) => get<AssetPage<T>>(url, signal),
     enabled: !!endpoint,
     refetchOnMount: browse ? true : 'always',
-    refetchInterval: browse ? 5000 : false,
+    refetchInterval: browse ? 30000 : false,
     placeholderData: keepPreviousData,
   });
 }
@@ -36,14 +46,14 @@ export function assetPaging<T>(data: AssetPage<T>, change: (page: number) => voi
 
 export function assetListParams(params: URLSearchParams) {
   const list = new URLSearchParams({ section: 'assets', asset: params.get('asset') || 'models' });
-  for (const key of ['clothingTab', 'assetPage', 'assetType'])
+  for (const key of ['clothingTab', 'assetPage', 'assetType', 'assetSearch'])
     for (const value of params.getAll(key)) list.append(key, value);
   return list;
 }
 
 let previousListScroll: { key: string; top: number } | undefined;
 
-export function useAssetList<T>(endpoint: string, filters: AssetFilters = {}) {
+export function useAssetList<T>(endpoint: string, filters: AssetFilters = {}, searchable = false) {
   const { page: path } = useChloeScope();
   const [params, setParams] = useSearchParams();
   const list = assetListParams(params);
@@ -53,7 +63,8 @@ export function useAssetList<T>(endpoint: string, filters: AssetFilters = {}) {
   const requested = Number(list.get('assetPage'));
   const page = !pendingTypes && Number.isSafeInteger(requested) && requested > 0 ? requested : 1;
   const types = pendingTypes ?? list.getAll('assetType');
-  const query = useAssetPage<T>(endpoint, page, filters, types, true);
+  const search = searchable ? list.get('assetSearch') || '' : '';
+  const query = useAssetPage<T>(endpoint, page, { ...filters, search: search.trim() }, types, true);
   const ready = !!query.data && !query.isPlaceholderData;
 
   useLayoutEffect(() => { setFilterEdit(undefined); }, [key]);
@@ -89,15 +100,20 @@ export function useAssetList<T>(endpoint: string, filters: AssetFilters = {}) {
     else list.set('assetPage', String(next));
     setParams(list);
   };
-  const setTypeChecked = (type: string, checked: boolean) => {
-    const next = checked ? [...types, type] : types.filter(value => value !== type);
+  const setActiveTypes = (next: string[], replace = false) => {
     setFilterEdit({ key, types: next });
     list.delete('assetPage');
     list.delete('assetType');
     for (const value of next) list.append('assetType', value);
-    setParams(list);
+    setParams(list, { replace });
   };
-  return { query, list, changePage, setTypeChecked, activeTypes: types };
+  const setSearch = (value: string) => {
+    list.delete('assetPage');
+    if (value) list.set('assetSearch', value);
+    else list.delete('assetSearch');
+    setParams(list, { replace: true, preventScrollReset: true });
+  };
+  return { query, list, changePage, setActiveTypes, activeTypes: types, search, setSearch };
 }
 
 export function useAssetDraft<T extends { id: string }>(endpoint: string, filters: AssetFilters, initialIds: string[], onConfirm: (items: T[]) => void) {
@@ -107,7 +123,7 @@ export function useAssetDraft<T extends { id: string }>(endpoint: string, filter
   const initialUrl = assetUrl(api, endpoint, filters, undefined, [], initialIds);
   const initial = useQuery({
     queryKey: ['chloe-asset-draft', initialUrl],
-    queryFn: () => get<T[]>(initialUrl),
+    queryFn: ({ signal }) => get<T[]>(initialUrl, signal),
     enabled: !!endpoint && initialIds.length > 0,
     refetchOnMount: 'always',
   });

@@ -1,12 +1,33 @@
 .chloe-publication-detail{display:grid;gap:24px;min-width:0}
 .chloe-publication-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:12px;min-width:0}
-.chloe-publication-media{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:28px;align-items:start}
-.chloe-publication-film,.chloe-publication-cover{display:grid;gap:12px;min-width:0}
+.chloe-publication-material-picker,.chloe-publication-preparation{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:28px;align-items:stretch}
+.chloe-publication-column{display:grid;gap:16px;min-width:0}
+.chloe-publication-media-column{contain:size;grid-template-rows:auto minmax(0,1fr)}
+.chloe-publication-preview{display:grid;grid-template-rows:auto minmax(0,1fr);gap:8px}
+.chloe-publication-dimensions{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.chloe-publication-dimensions .field-label{margin-right:8px}
+.chloe-publication-dimensions>.link-button{flex-shrink:0}
 .chloe-publication-copy{display:grid;gap:20px;min-width:0}
 .chloe-publication-text{white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
 .chloe-publication-product{display:grid;grid-template-columns:110px minmax(0,1fr) auto;align-items:start;gap:12px;margin:12px 0}
 .chloe-publication-history{margin-top:20px}
+.chloe-publication-history-heading{display:grid;grid-template-columns:minmax(0,1fr) auto}
+.chloe-publication-history-heading>h3{overflow-wrap:anywhere}
 
-.chloe-publication-covers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;min-width:0;align-items:start}
-
-.chloe-publication-file-actions{justify-content:center}
+.chloe-publication-detail .prose .table-scroll .chloe-publication-files{table-layout:fixed;min-width:940px}
+.prose .chloe-publication-files :is(th,td){vertical-align:middle}
+.chloe-publication-files td.chloe-publication-file-name{text-align:left}
+.chloe-publication-cell-stack>span{display:block}
+.chloe-publication-file-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.chloe-publication-file-actions>button{width:100%;white-space:nowrap}
+.chloe-publication-file-preview{grid-column:1/-1}
+.chloe-publication-directory-heading{justify-content:space-between}
+.chloe-publication-adopted-covers>section+section{margin-top:20px}
+.chloe-publication-cover-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;max-width:720px}
+.chloe-publication-upload-form{display:grid;gap:16px}
+.chloe-publication-upload-actions{justify-content:flex-end}
+.chloe-publication-name-row{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
+.chloe-publication-name-row input{flex:1;min-width:0;width:0;padding:4px 7px}
+.chloe-publication-name-action{display:grid;place-items:center;flex:none;width:26px;height:26px;padding:0;border-color:transparent;background:transparent}
+.chloe-publication-name-action:hover{background:#edf5ef}
+.chloe-publication-name-error{margin-top:4px;color:#9a3428;overflow-wrap:anywhere}

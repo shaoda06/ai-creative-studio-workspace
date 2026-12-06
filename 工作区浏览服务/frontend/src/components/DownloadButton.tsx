@@ -1,12 +1,14 @@
 import { DownloadControl } from './DownloadControl';
+import { LinkButton } from './LinkButton';
 import { useState } from 'react';
 import { FloatingMessage, useNotify } from './Notifications';
 
 type Request = { time: string; message: string; failed: boolean };
 export type DownloadState = Request & { busy: boolean };
 
-export function DownloadButton({ url, label, title, pack = false, disabled = false, onStateChange, file, filename: providedFilename }: {
+export function DownloadButton({ url, label, title, pack = false, disabled = false, appearance = 'button', onStateChange, file, filename: providedFilename }: {
   url: string | null; label: string; title: string; pack?: boolean; disabled?: boolean;
+  appearance?: 'button' | 'link';
   file?: { text: string; name: string; type: string };
   filename?: string;
   onStateChange?: (state: DownloadState) => void;
@@ -73,8 +75,10 @@ export function DownloadButton({ url, label, title, pack = false, disabled = fal
   }
 
   return <>
-    <DownloadControl title={title} disabled={(!url && !file) || disabled} busy={busy} onClick={download}
-      label={busy ? (pack ? '正在打包…' : '正在准备…') : label} />
+    {appearance === 'link'
+      ? <LinkButton title={title} disabled={(!url && !file) || disabled || busy} aria-busy={busy} onClick={download}>{label}</LinkButton>
+      : <DownloadControl title={title} disabled={(!url && !file) || disabled} busy={busy} onClick={download}
+          label={busy ? (pack ? '正在打包…' : '正在准备…') : label} />}
     {progress && <FloatingMessage>{title}：{progress.message}</FloatingMessage>}
   </>;
 }

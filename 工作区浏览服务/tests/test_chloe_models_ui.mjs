@@ -25,6 +25,7 @@ from chloe_init import initialize_workspace,initialize_project,initialize_asset,
 import sys
 sys.path.insert(0,str(SKILLS/'chloe-assets/scripts'))
 from chloe_resources import import_media
+from chloe_result_records import register_available
 import project_resources as resources
 with tempfile.TemporaryDirectory(dir=SKILLS.parents[1] if os.name=='nt' else None) as tmp:
  workspace=initialize_workspace(Path(tmp)/'Chloe Workspace')
@@ -48,12 +49,25 @@ with tempfile.TemporaryDirectory(dir=SKILLS.parents[1] if os.name=='nt' else Non
   return '[共用:'+rid+'@'+version+'](<'+os.path.relpath(file,model)+'>)'
  first=label(target,ref['resource_id'],ref['version'])
  append('参考版本',['正面面部',first,'用户提供','不适用'])
- for purpose,color,size,key in [('正面面部','#95aabb',(200,300),'face2'),('正面面部','#95aacc',(200,300),'face3'),('正面面部','#95aadd',(200,300),'face4'),('正面面部','#95aaee',(200,300),'face5'),('全身三视图原图','#bbaabb',(600,480),'views'),('全身三视图原图','#aabbaa',(600,600),'views2')]:
+ for purpose,color,size,key in [('正面面部','#95aabb',(200,300),'face2'),('正面面部','#95aacc',(200,300),'face3'),('正面面部','#95aadd',(200,300),'face4'),('正面面部','#95aaee',(200,300),'face5'),('全身三视图原图','#bbaabb',(600,600),'views'),('全身三视图原图','#aabbaa',(600,450),'views2')]:
   source=Path(tmp)/(key+'.png');Image.new('RGB',size,color).save(source)
   result=import_media(root,source,key,resource_id=ref['resource_id'] if key.startswith('face') else None)
   reference=label(Path(result['absolute_file']),result['resource_id'],result['version'])
   append('参考版本',[purpose,reference,first,'不适用'])
-  if key=='views':append('当前采用',[purpose,reference,'隔离采用','2026-11-07T12:00:00+08:00'])
+  if key=='views':
+   body_source=result
+   append('当前采用',[purpose,reference,'隔离采用','2026-11-07T12:00:00+08:00'])
+ record=model/'执行记录/头肩底图.json'
+ record.parent.mkdir(exist_ok=True)
+ record.write_text('{}',encoding='utf-8')
+ source=Path(tmp)/'head-base.png'
+ Image.new('RGB',(1540,660),'#ede7df').save(source)
+ head=import_media(root,source,'head-base',origin='process',parent=body_source['file'],record=record.relative_to(root/'综合资料').as_posix())
+ record.write_text(json.dumps({'execution':'E001','source_version':body_source['resource_id']+'@'+body_source['version'],
+                               'actual_result':head['file'],'output_version':head['resource_id']+'@'+head['version']}),encoding='utf-8')
+ append('关联资料',['制作参考','不适用','[裁排参数](<执行记录/头肩底图.json>)','M001 '+body_source['version']+' 现行头肩编辑底图'])
+ append('执行记录',['E001','图片处理','不适用','Pillow','不适用','[裁排参数](<执行记录/头肩底图.json>)','隔离测试','不适用','未取得','未取得','已完成','隔离结果'])
+ append('输出记录',['E001','1',label(Path(head['absolute_file']),head['resource_id'],head['version'])])
  look=initialize_asset(root,'造型','L001','通勤造型')/'造型说明.md'
  text=look.read_text().replace('| 模特编号 | 待确定 |','| 模特编号 | M001 |')
  start=text.index('## 关联资料');end=text.index('\\n\\n',text.index('| ---',start))
@@ -74,6 +88,7 @@ with tempfile.TemporaryDirectory(dir=SKILLS.parents[1] if os.name=='nt' else Non
   append('参考版本',['造型面部三视图',reference,'用户提供','不适用'])
   if index==1:append('当前采用',['造型面部三视图',reference,'隔离采用','2026-11-07T12:00:00+08:00'])
  append('执行记录',['E001','图片生成','不适用','隔离测试','测试','不适用','隔离测试','未取得','未取得','未取得','准备中','未取得'])
+ register_available(root,look,'隔离样例批准登记为可用')
  for index,color in enumerate(['#ee9a70','#336688','#86a173','#b68163','#67618b','#ceba86'],1):
   slot=str(index)
   source=Path(tmp)/('clothing'+slot+'.png');Image.new('RGB',(320,160),color).save(source)
@@ -82,6 +97,9 @@ with tempfile.TemporaryDirectory(dir=SKILLS.parents[1] if os.name=='nt' else Non
   append('输入记录',['E001',slot,'服装参考','不适用',reference])
  clothing=initialize_asset(root,'服装','O001','示例外套')
  initialize_asset(root,'服装','O002','未选图服装')
+ outfit=initialize_asset(root,'服装','O003','示例套装')/'服装说明.md'
+ outfit.write_text(outfit.read_text().replace('| 服装形态 | 待确定 |','| 服装形态 | 套装 |')
+  .replace('| 套装来源 | 不适用 |','| 套装来源 | 合成 |').replace('| 组成与穿法 | 不适用 |','| 组成与穿法 | 外套搭配长裤 |'))
  path=clothing/'服装说明.md'
  path.write_text(path.read_text().replace('| 来源说明 | 待核实 |','| 来源说明 | 不显示的服装来源 |'))
  for index,purpose in enumerate(['服装展示图']*5+['服装参考图']*2):
@@ -120,7 +138,7 @@ with tempfile.TemporaryDirectory(dir=SKILLS.parents[1] if os.name=='nt' else Non
  append('当前采用',['配饰展示图',reference,'隔离采用','2026-11-07T12:00:00+08:00'])
  accessories.append(asset_detail(root,'C003','/api/workspaces/chloe',ACCESSORIES))
  detail=model_detail(root,'M001' ,'/api/workspaces/chloe')
- media={item['media']['url']:base64.b64encode((root/item['media']['key']).read_bytes()).decode() for item in detail['images']+[image for look in detail['looks'] for image in look['images']+look['clothing']]+[image for item in hair+clothes+scenes+accessories for image in item['images']]}
+ media={item['media']['url']:base64.b64encode((root/item['media']['key']).read_bytes()).decode() for item in detail['images']+[detail['headShoulderBase']]+[image for look in detail['looks'] for image in look['images']+look['clothing']]+[image for item in hair+clothes+scenes+accessories for image in item['images']]}
  print(json.dumps({'hairCards':asset_cards(root,'/api/workspaces/chloe',HAIR),'hair':hair,'sceneCards':asset_cards(root,'/api/workspaces/chloe',SCENES),'scenes':scenes,'accessoryCards':asset_cards(root,'/api/workspaces/chloe',ACCESSORIES),'accessories':accessories,'clothingCards':clothing_cards(root,'/api/workspaces/chloe'),'clothes':clothes,'cards':model_cards(root,'/api/workspaces/chloe'),'details':[detail,model_detail(root,'M002','/api/workspaces/chloe')],'media':media,'image':base64.b64encode(image.read_bytes()).decode()}))
 `],{cwd:tool,encoding:'utf8'}));
 const output = await mkdtemp(join(tmpdir(),'chloe-models-'));
@@ -143,7 +161,7 @@ async function assertNaturalImage(cover, description) {
 try {
  for (const [width,height] of [[1280,640],[1366,768],[1920,1080]]) {
   const page=await browser.newPage({viewport:{width,height}}), errors=[], unexpected=[];
-  let fail=false, long=false, emptyScenes=false, emptyHair=false, emptyAccessories=false, manyLookReferences=false;
+  let fail=false, long=false, emptyScenes=false, emptyHair=false, emptyAccessories=false, manyLookReferences=false, emptyLookFace=false;
   page.on('pageerror',e=>errors.push(String(e)));
   await page.route('**/api/**',route=>{
    const path=new URL(route.request().url()).pathname;
@@ -151,10 +169,14 @@ try {
    if(path==='/api/service')return route.fulfill({json:{version,ready:true}});
    if(path==='/api/workspaces')return route.fulfill({json:[{id:'chloe',name:'Chloe AI视频带货',view:'chloe-commerce',projects:[]}]});
    if(path==='/api/task-monitor')return route.fulfill({json:{tasks:[],local_tasks:[],remote_nodes:[],local_counts:{},history_updated_at:{}}});
+   if(path.endsWith('/asset-adoptions')){
+    assert.equal(new URL(route.request().url()).searchParams.get('asset'),'M001');
+    return route.fulfill({json:[{work:'V001-隔离演示',evidence:[{version:'IMG-sample@V001',via:['L001'],purpose:'正式成片'}]}]});
+   }
    if(path==='/api/workspaces/chloe/shared-voices') return route.fulfill({json:chloeAssetResponse(route.request().url(), [{id:'A001',name:'声音甲',description:'无',models:['M001'],media:{kind:'audio',name:'声音甲',key:'sample.wav',url:'/component-samples/tone.wav'},reference:{resource:'AUD-SAMPLE',version:'V001',duration:4}}])});
    if(path==='/api/workspaces/chloe/shared-models') {
     if(fail)return route.fulfill({status:409,json:{detail:'isolated invalid document'}});
-    const cards=structuredClone(sample.cards);
+    const cards=structuredClone(sample.cards).map(card=>({...card,adoptionCount:card.id==='M001'?1:0}));
     if(long){cards[0].name='LongModelName'.repeat(30);}
     return route.fulfill({json:chloeAssetResponse(route.request().url(), cards)});
    }
@@ -164,6 +186,7 @@ try {
    if(path==='/api/workspaces/chloe/shared-accessories')return route.fulfill({json:chloeAssetResponse(route.request().url(), emptyAccessories ? [] : sample.accessoryCards)});
    const accessory=sample.accessories.find(item=>path===`/api/workspaces/chloe/shared-accessories/${item.id}`);
    if(accessory)return route.fulfill({json:accessory});
+   if(path==='/api/workspaces/chloe/shared-clothing/styles')return route.fulfill({json:['未分类']});
    if(path==='/api/workspaces/chloe/shared-clothing')return route.fulfill({json:chloeAssetResponse(route.request().url(), sample.clothingCards)});
    if(path==='/api/workspaces/chloe/shared-scenes')return route.fulfill(fail ? {status:409,json:{detail:'isolated invalid scene'}} : {json:chloeAssetResponse(route.request().url(), emptyScenes ? [] : sample.sceneCards)});
    const scene=sample.scenes.find(item=>path===`/api/workspaces/chloe/shared-scenes/${item.id}`);
@@ -171,16 +194,21 @@ try {
    const garment=sample.clothes.find(item=>path===`/api/workspaces/chloe/shared-clothing/${item.id}`);
    if(garment)return route.fulfill({json:garment});
    const detail=sample.details.find(item=>path===`/api/workspaces/chloe/shared-models/${item.id}`);
-   if(detail)return route.fulfill({json:manyLookReferences ? detail : {...detail,
-     looks:detail.looks.map(look=>({...look,clothing:look.clothing.slice(0,2)}))}});
+   if(detail)return route.fulfill({json:{...detail,looks:detail.looks.map(look=>({...look,
+     clothing:manyLookReferences ? look.clothing : look.clothing.slice(0,2),
+     images:emptyLookFace ? look.images.filter(image=>image.purpose!=='造型面部三视图') : look.images,
+   }))}});
    if(sample.media[path])return route.fulfill({body:Buffer.from(sample.media[path],'base64'),contentType:'image/png'});
    if(path===sample.cards[0].media.url)return route.fulfill({body:Buffer.from(sample.image,'base64'),contentType:'image/png'});
    unexpected.push(path);return route.fulfill({status:404,json:{detail:'unexpected'}});
   });
   await page.goto(server.resolvedUrls.local[0]+'#/spaces/chloe?section=assets');
   await page.getByRole('heading',{name:'M001 · 示例模特甲',exact:true}).waitFor();
+  await page.getByText('被 1 条作品采用',{exact:true}).waitFor();
+  await page.getByText('暂无正式采用记录',{exact:true}).waitFor();
   await page.waitForFunction(()=>document.querySelector('.asset-media-card img')?.naturalWidth===200);
   assert.equal(await page.locator('.asset-media-card').count(),2);
+  assert.deepEqual(await page.locator('.asset-media-card .status-blue').allTextContents(),['制作中','制作中']);
   assert.equal(await page.locator('.asset-media-card img').count(),1);
   await page.getByText('尚未采用正面面部图',{exact:true}).waitFor();
   const placeholder=page.locator('.asset-media-placeholder');
@@ -196,7 +224,9 @@ try {
   assert.equal(await page.locator('section[aria-label="共用资产"] > h2').count(),0);
   await page.screenshot({path:output+`/${width}-cards.png`,fullPage:true});
   assert.equal(await page.getByRole('button',{name:'查看详情',exact:true}).count(),0);
-  assert.equal(await page.locator('.asset-media-field,.asset-media-footer').count(),0);
+  assert.equal(await page.locator('.asset-media-footer').count(),0);
+  assert.deepEqual((await page.locator('.asset-media-card .asset-media-field').allTextContents()).sort(),
+    ['暂无正式采用记录','被 1 条作品采用'].sort());
   const tabsBox=await page.getByRole('navigation',{name:'共用资产分类',exact:true}).boundingBox();
   const gridBox=await page.locator('.asset-media-grid').boundingBox();
   assert.ok(gridBox.y-tabsBox.y-tabsBox.height>=19);
@@ -209,6 +239,11 @@ try {
   assert.equal(await card.locator('button,a').count(),0);
   await card.focus(); await page.keyboard.press('Enter');
   await page.getByRole('heading',{name:'人物特征',exact:true}).waitFor();
+  const adoptedWorks=page.locator('.chloe-asset-adoptions');
+  await adoptedWorks.getByText('采用该素材的作品',{exact:true}).click();
+  await adoptedWorks.getByRole('link',{name:'V001-隔离演示',exact:true}).waitFor();
+  assert.match(await adoptedWorks.getByRole('link',{name:'V001-隔离演示',exact:true}).getAttribute('href'),/section=production&video=/);
+  await adoptedWorks.getByText('采用该素材的作品',{exact:true}).click();
   await page.getByRole('region',{name:'声音信息',exact:true}).getByRole('link',{name:'A001 · 声音甲'}).waitFor();
   assert.equal(await page.getByRole('button',{name:'播放AUD-SAMPLE@V001',exact:true}).count(),1);
   const featureTable=page.locator('.prose-field-table table');
@@ -225,9 +260,9 @@ try {
   assert.equal(await page.getByRole('heading',{name:'人物特征',exact:true}).count(),0);
   const expectedRef=purpose=>{const image=sample.details[0].images.find(image=>image.adopted && image.purpose===purpose);return `${image.resource}@${image.version}`;};
   assert.ok((await page.getByRole('heading',{name:/^正面面部图/}).textContent()).includes(expectedRef('正面面部')));
-  await page.getByRole('heading',{name:'基础全身三视图（1:1） · '+expectedRef('全身三视图原图'),exact:true}).waitFor();
+  await page.getByRole('heading',{name:'基础全身三视图（4:3） · '+expectedRef('全身三视图原图'),exact:true}).waitFor();
   await page.reload();
-  await page.getByRole('heading',{name:'基础全身三视图（1:1） · '+expectedRef('全身三视图原图'),exact:true}).waitFor();
+  await page.getByRole('heading',{name:'基础全身三视图（4:3） · '+expectedRef('全身三视图原图'),exact:true}).waitFor();
   assert.match(page.url(),/modelTab=images/);
   const detailTabs=page.getByRole('navigation',{name:'模特详情分类'});
   assert.deepEqual(await detailTabs.getByRole('button').allTextContents(),['模特信息','模特图片','造型']);
@@ -236,7 +271,17 @@ try {
   assert.equal(await page.getByText('不应显示的来源文字',{exact:true}).count(),0);
   assert.equal(await page.getByRole('heading',{name:'资产身份',exact:true}).count(),0);
   const faceColumn=page.getByRole('region',{name:'正面面部图',exact:true});
+  const headColumn=page.getByRole('region',{name:'头肩编辑底图',exact:true});
   const bodyColumn=page.getByRole('region',{name:'基础全身三视图',exact:true});
+  const head=sample.details[0].headShoulderBase;
+  await headColumn.getByRole('heading',{name:`头肩编辑底图（21:9） · 底图 ${head.version} · 来源 M001 ${head.sourceVersion}`,exact:true}).waitFor();
+  const headCover=headColumn.locator('.cover');
+  await assertNaturalImage(headCover,'头肩编辑底图');
+  await headCover.click();
+  await page.getByRole('dialog').waitFor();
+  assert.equal(await page.getByRole('dialog').locator('img').getAttribute('src'),head.media.url);
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({state:'detached'});
   assert.equal(await page.getByRole('region',{name:'面部三视图',exact:true}).count(),0);
   assert.deepEqual(await bodyColumn.getByRole('navigation').getByRole('button').allTextContents(),['原图']);
   await bodyColumn.locator('.cover').first().click();
@@ -256,18 +301,15 @@ try {
   const faceView=faceColumn.getByRole('navigation',{name:'正面面部图视图'});
   assert.deepEqual(await faceView.getByRole('button').allTextContents(),['原图']);
   assert.equal(await faceView.locator('[aria-current="page"]').textContent(),'原图');
-  const faceBox=await faceColumn.boundingBox(),bodyBox=await bodyColumn.boundingBox();
-  assert.ok(faceBox.x+faceBox.width<bodyBox.x && Math.abs(faceBox.y-bodyBox.y)<1,'正面面部图在左，基础全身三视图在右');
+  const [faceBox,headBox,bodyBox]=await Promise.all([faceColumn.boundingBox(),headColumn.boundingBox(),bodyColumn.boundingBox()]);
+  assert.ok(faceBox.x+faceBox.width<headBox.x && Math.abs(faceBox.y-headBox.y)<1,'正面面部图与头肩编辑底图左右对齐');
+  assert.ok(Math.abs(headBox.x-bodyBox.x)<1 && Math.abs(headBox.width-bodyBox.width)<1 && headBox.y+headBox.height<bodyBox.y,
+    '头肩编辑底图与基础全身三视图在右栏上下排列');
   assert.ok(bodyBox.x+bodyBox.width<=width+1);
-  assert.ok(Math.abs(faceBox.height-bodyBox.height)<1,'模特图片左右框等高');
   await assertNaturalImage(bodyColumn.locator(':scope > div > .asset-media-card .cover'),'基础全身三视图');
   const portraitCover=faceColumn.locator(':scope > div > .asset-media-card .cover');
   await assertNaturalImage(portraitCover,'正面面部图');
   await page.screenshot({path:output+`/${width}-images.png`,fullPage:true});
-  for (const selector of [':scope > h2',':scope > div > nav',':scope > div > .asset-media-card',':scope > div > .asset-media-card .cover']) {
-    const left=await faceColumn.locator(selector).boundingBox(),right=await bodyColumn.locator(selector).boundingBox();
-    assert.ok(Math.abs(left.y-right.y)<1,`左右对齐：${selector}`);
-  }
   assert.equal(await page.locator('.chloe-model-image-column > div > .asset-media-card h3').count(),0);
   const refs=faceColumn.locator(':scope > div > details');
   assert.equal(await refs.getAttribute('open'),null);
@@ -304,7 +346,7 @@ try {
   await page.getByRole('dialog').waitFor({state:'detached'});
   assert.doesNotMatch(page.url(),/ref=/);
 
-  const records=page.locator('.chloe-model-detail > details');
+  const records=page.locator('.chloe-model-detail > details').filter({has:page.getByText('资料与制作记录',{exact:true})});
   assert.equal(await records.count(),1);
   assert.equal(await records.getAttribute('open'),null);
   const summary=records.locator(':scope > summary');
@@ -315,12 +357,13 @@ try {
   assert.deepEqual(await records.locator(':scope > details > summary').allTextContents(),['关联资料','采用依据与时间','采用变更','执行记录']);
   assert.equal(await records.locator(':scope > details[open]').count(),0);
   await page.getByText('执行记录',{exact:true}).click();
-  await page.getByText('暂无执行记录。',{exact:true}).waitFor();
+  await records.getByText('隔离结果',{exact:true}).waitFor();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   await page.screenshot({path:output+`/${width}-detail.png`,fullPage:true});
   await detailTabs.getByRole('button',{name:'造型',exact:true}).click();
   const lookOriginal=sample.details[0].looks[0].images.find(image=>image.adopted && image.purpose==='全身三视图原图');
   assert.ok((await page.getByRole('link',{name:'L001 · 通勤造型',exact:true}).locator('img').getAttribute('src')).includes(lookOriginal.resource));
+  assert.equal(await page.getByRole('link',{name:'L001 · 通勤造型',exact:true}).locator('.status-green').textContent(),'可用');
   await assertNaturalImage(page.getByRole('link',{name:'L001 · 通勤造型',exact:true}).locator('.cover'),'造型入口封面');
   await page.getByRole('link',{name:'L001 · 通勤造型',exact:true}).click();
   await page.getByRole('heading',{name:'造型信息',exact:true}).waitFor();
@@ -342,7 +385,7 @@ try {
   assert.ok(lookFaceBox.y+lookFaceBox.height<lookBodyBox.y);
   assert.ok(Math.abs(infoBox.y+infoBox.height-lookBodyBox.y-lookBodyBox.height)<1);
   const lookFace=sample.details[0].looks[0].images.find(image=>image.adopted && image.purpose==='造型面部三视图');
-  const lookFaceHeading=lookFacePanel.getByRole('heading',{name:`造型面部三视图（16:9） · ${lookFace.resource}@${lookFace.version}`,exact:true});
+  const lookFaceHeading=lookFacePanel.getByRole('heading',{name:`造型面部三视图（21:9） · ${lookFace.resource}@${lookFace.version}`,exact:true});
   await lookFaceHeading.waitFor();
   const faceCover=lookFacePanel.locator(':scope > div > .asset-media-card .cover');
   await assertNaturalImage(faceCover,'造型面部三视图');
@@ -414,7 +457,12 @@ try {
   assert.equal((await description.boundingBox()).y,descriptionY,'滚动参考图时造型信息不移动');
   assert.equal(await page.evaluate(()=>scrollY),pageScrollY,'滚轮只滚动参考图');
   manyLookReferences=false;
+  emptyLookFace=true;
   await page.reload();
+  await lookFacePanel.getByRole('heading',{name:'造型面部三视图（21:9）',exact:true}).waitFor();
+  const facePlaceholder=await lookFacePanel.locator('.asset-media-placeholder').boundingBox();
+  assert.ok(Math.abs(facePlaceholder.width/facePlaceholder.height-21/9)<.01,'造型面部三视图空态保持 21:9');
+  emptyLookFace=false;
   await page.getByRole('link',{name:'返回造型列表',exact:true}).click();
   await page.getByRole('link',{name:'L001 · 通勤造型',exact:true}).waitFor();
   await page.locator('.breadcrumbs').getByRole('link',{name:'AI 模特',exact:true}).click();
@@ -422,6 +470,12 @@ try {
   await page.getByRole('heading',{name:'人物特征',exact:true}).waitFor();
   await page.getByRole('navigation',{name:'模特详情分类'}).getByRole('button',{name:'模特图片',exact:true}).click();
   await page.getByText('尚未采用全身三视图原图',{exact:true}).waitFor();
+  await page.getByText('基础全身三视图采用后裁排',{exact:true}).waitFor();
+  const headPlaceholder=await headColumn.locator('.asset-media-placeholder').boundingBox();
+  assert.ok(Math.abs(headPlaceholder.width/headPlaceholder.height-21/9)<.01,'头肩编辑底图空态保持 21:9');
+  await page.getByRole('heading',{name:'基础全身三视图（4:3）',exact:true}).waitFor();
+  const bodyPlaceholder=await page.getByRole('region',{name:'基础全身三视图',exact:true}).locator('.asset-media-placeholder').boundingBox();
+  assert.ok(Math.abs(bodyPlaceholder.width/bodyPlaceholder.height-4/3)<.01,'基础全身三视图空态保持 4:3');
   await page.getByRole('navigation',{name:'模特详情分类'}).getByRole('button',{name:'造型',exact:true}).click();
   await page.getByText('暂无该模特的造型资料。',{exact:true}).waitFor();
   await page.locator('.breadcrumbs').getByRole('link',{name:'AI 模特',exact:true}).click();
@@ -440,13 +494,15 @@ try {
   fail=false;long=false;await page.getByRole('button',{name:'重新读取',exact:true}).click();
   await page.getByRole('heading',{name:'M001 · 示例模特甲',exact:true}).waitFor();
   const assetTabs = page.getByRole('navigation',{name:'共用资产分类',exact:true});
-  assert.deepEqual(await assetTabs.getByRole('button').allTextContents(),['AI 模特','发型','服装','配饰','场景','声音','参考视频','装配']);
+  assert.deepEqual(await assetTabs.getByRole('button').allTextContents(),['AI 模特','发型','服装','配饰','场景','声音','姿态','参考视频','装配']);
   for (const [kind,label,prefix,title,ratio,details] of [['hair','发型','H','示例盘发','16:9',sample.hair],['clothing','服装','O','示例外套','4:3',sample.clothes],['scenes','场景','S','示例庭院',null,sample.scenes]]) {
   await page.getByRole('navigation',{name:'共用资产分类',exact:true}).getByRole('button',{name:label,exact:true}).click();
   await page.waitForFunction(label=>document.querySelector('.breadcrumbs [aria-current="page"]')?.textContent===label,label);
+  if(kind==='clothing')await page.getByRole('navigation',{name:'服装分类',exact:true}).getByRole('button',{name:'单件',exact:true}).click();
   const entry=page.getByRole('link',{name:`${prefix}001 · ${title}`,exact:true});
   await entry.waitFor();
   assert.equal(await page.locator('.asset-media-card').count(),2);
+  assert.equal(await entry.locator('.status-blue').textContent(),'制作中');
   await assertNaturalImage(entry.locator('.cover'),label+'入口封面');
   await entry.click();
   const clothingInfo=page.getByRole('region',{name:label+'信息',exact:true});
@@ -535,6 +591,9 @@ try {
   await page.getByRole('navigation',{name:'当前位置',exact:true}).getByRole('link',{name:'共用资产',exact:true}).click();
   await page.getByRole('heading',{name:'M001 · 示例模特甲',exact:true}).waitFor();
   }
+  await assetTabs.getByRole('button',{name:'服装',exact:true}).click();
+  await page.getByRole('button',{name:'套装',exact:true}).click();
+  await page.locator('.asset-media-card').filter({has:page.getByRole('link',{name:'O003 · 示例套装',exact:true})}).getByText('制作中',{exact:true}).waitFor();
   await page.getByRole('navigation',{name:'共用资产分类',exact:true}).getByRole('button',{name:'场景',exact:true}).click();
   await page.getByRole('link',{name:'S001 · 示例庭院',exact:true}).waitFor();
   fail=true;await page.reload();await page.getByRole('button',{name:'重新读取',exact:true}).waitFor();
@@ -554,12 +613,13 @@ try {
   const accessoryCards=page.locator('.asset-media-grid .asset-media-card');
   await bag.waitFor();
   assert.equal(await filters.getByRole('checkbox').count(),2);
-  assert.equal(await page.getByRole('searchbox').count(),0);
+  assert.equal(await page.getByRole('searchbox',{name:'搜索共用资产编号'}).count(),1);
   assert.equal(await accessoryCards.count(),4);
   const columns=page.locator('.chloe-accessory-column');
   assert.equal(await columns.count(),3);
   assert.deepEqual(await columns.first().locator('h3').allTextContents(),['C001 · 示例小包','C004 · 示例托特包']);
   const shortCard=page.getByRole('link',{name:'C001 · 示例小包',exact:true});
+  assert.equal(await shortCard.locator('.status-blue').textContent(),'制作中');
   const tallCard=page.getByRole('link',{name:'C003 · 示例贝雷帽',exact:true});
   const nextCard=page.getByRole('link',{name:'C004 · 示例托特包',exact:true});
   await assertNaturalImage(shortCard.locator('.cover'),'配饰横图封面');
@@ -598,7 +658,8 @@ try {
   await page.getByRole('link',{name:'返回配饰列表',exact:true}).click();
   emptyAccessories=true;await page.reload();
   await page.getByText('暂无配饰资料。',{exact:true}).waitFor();
-  assert.equal(await filters.count(),0);
+  assert.equal(await filters.count(),1);
+  assert.equal(await filters.getByRole('checkbox').count(),0);
   assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);
   await page.close();
  }

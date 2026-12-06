@@ -1,4 +1,5 @@
-import { assetPaging, useAssetList } from './chloeAssetPages';
+import { assetPaging, chloeAssetStatusBadges, useAssetList } from './chloeAssetPages';
+import type { ChloeAssetStatus } from './chloeAssetPages';
 import { Pagination } from './components/Pagination';
 import { useChloeScope } from './chloeScope';
 import { useModelVoices } from './ChloeModelVoices';
@@ -9,14 +10,17 @@ import type { FileItem, WorkspaceSpace } from './api';
 import { Result } from './components';
 import { AssetMediaCard } from './components/AssetMediaCard';
 import { PageCheckStatus } from './components/PageCheckStatus';
+import { adoptionCaption } from './ChloeAssetAdoptions';
 
 interface ModelCard {
   id: string;
   name: string;
+  status: ChloeAssetStatus;
   identity: Record<string, string>;
   features: Record<string, string>;
   media: FileItem | null;
   version: string | null;
+  adoptionCount?: number;
 }
 
 export function ChloeModels({ workspaceQuery }: { workspaceQuery: UseQueryResult<WorkspaceSpace[]> }) {
@@ -33,6 +37,8 @@ export function ChloeModels({ workspaceQuery }: { workspaceQuery: UseQueryResult
     <Result loading={false} error={voices.error} retry={voices.refetch} retrying={voices.isFetching} />
     {data && (data.items.length ? <div className="asset-media-grid">
       {data.items.map(model => <AssetMediaCard key={model.id} title={`${model.id} · ${model.name}`} formal entry aspectRatio="natural" revision={0}
+        entryNote={adoptionCaption(model.adoptionCount)}
+        badge={chloeAssetStatusBadges[model.status]}
         titleActions={voices.data?.filter(voice=>voice.models.includes(model.id)).length
           ? voices.data.filter(voice=>voice.models.includes(model.id)).map(voice=><AudioPreviewButton key={voice.id} name={`${model.name} · ${voice.name}`} enabled={!!voice.media}
               playing={audio.playingId===voice.id} progress={audio.currentId===voice.id ? audio.progress : 0} onClick={()=>audio.toggle(voice.id,voice.media!.url!)} />)

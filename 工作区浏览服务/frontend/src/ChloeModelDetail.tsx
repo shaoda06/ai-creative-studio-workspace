@@ -1,6 +1,7 @@
 import { useChloeScope } from './chloeScope';
 import { ChloeModelVoices } from './ChloeModelVoices';
 import { ChloeAssetRecords } from './ChloeAssetRecords';
+import { adoptionCaption, ChloeAssetAdoptions } from './ChloeAssetAdoptions';
 import { FullscreenImage } from './components/FullscreenImage';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -8,6 +9,8 @@ import type { UseQueryResult } from '@tanstack/react-query';
 import type { FileItem, WorkspaceSpace } from './api';
 import { Preview, PreviewContext, Result, Rich } from './components';
 import { AssetMediaCard } from './components/AssetMediaCard';
+import { chloeAssetStatusBadges } from './chloeAssetPages';
+import type { ChloeAssetStatus } from './chloeAssetPages';
 import { PageCheckStatus } from './components/PageCheckStatus';
 import { UnderlineTabs } from './components/UnderlineTabs';
 
@@ -20,7 +23,8 @@ export interface AssetDetail {
   sections: {heading: string; html: string; empty: boolean}[];
 }
 export interface ModelDetail extends AssetDetail {
-  looks: (AssetDetail & {status: '制作中' | '可用'; media: FileItem | null; description: string; clothing: {reference: string; executions: string[]; media: FileItem}[]})[];
+  headShoulderBase: (Pick<ModelImage, 'resource' | 'version' | 'media'> & {sourceVersion: string; readyForLook: boolean}) | null;
+  looks: (AssetDetail & {status: ChloeAssetStatus; media: FileItem | null; description: string; clothing: {reference: string; executions: string[]; media: FileItem}[]; adoptionCount?: number})[];
 }
 const tabs = [{value:'info',label:'模特信息'},{value:'images',label:'模特图片'},{value:'looks',label:'造型'}];
 const originalPurpose = '全身三视图原图';
@@ -52,9 +56,11 @@ export function ChloeModelDetail({ query, workspaceQuery }: { query: UseQueryRes
   };
   const look = tab==='looks' ? data?.looks.find(item=>item.id===params.get('look')) : undefined;
   const asset = look || data;
-  const preview = asset?.images.find(image => `${image.resource}@${image.version}` === params.get('ref'))?.media || look?.clothing.find(item=>item.reference===params.get('ref'))?.media;
+  const headBase = tab==='images' ? data?.headShoulderBase : undefined;
+  const images = [...(asset?.images ?? []), ...(headBase ? [headBase] : [])];
+  const preview = images.find(image => `${image.resource}@${image.version}` === params.get('ref'))?.media || look?.clothing.find(item=>item.reference===params.get('ref'))?.media;
   const open = (item: FileItem) => {
-    const image = asset?.images.find(image => image.media.url === item.url);
+    const image = images.find(image => image.media.url === item.url);
     const clothing = look?.clothing.find(reference=>reference.media.url===item.url);
     if (image) select('ref', `${image.resource}@${image.version}`); else if (clothing) select('ref',clothing.reference); else setDocument(item);
   };
@@ -68,8 +74,8 @@ export function ChloeModelDetail({ query, workspaceQuery }: { query: UseQueryRes
   const lookFaceImage = look && adopted(lookFacePurpose);
   const bodyPurpose = look && view==='masked' ? maskedPurpose : originalPurpose;
   const bodyImage = data && adopted(bodyPurpose);
-  const imageCard = (purpose: string, image?: ModelImage, placeholderRatio?: number) => <AssetMediaCard aspectRatio={image ? 'natural' : placeholderRatio} title={image ? `${purpose} · ${image.resource}@${image.version}` : purpose} formal hideTitle revision={0} showFileActions={false} showVersion={false}
-    item={{ media: image?.media, version: image?.version, emptyLabel: `尚未采用${purpose}` }} />;
+  const imageCard = (purpose: string, image?: Pick<ModelImage, 'resource' | 'version' | 'media'> | null, placeholderRatio?: number, emptyLabel = `尚未采用${purpose}`) => <AssetMediaCard aspectRatio={image ? 'natural' : placeholderRatio} title={image ? `${purpose} · ${image.resource}@${image.version}` : purpose} formal hideTitle revision={0} showFileActions={false} showVersion={false}
+    item={{ media: image?.media, version: image?.version, emptyLabel }} />;
   const otherVersions = (purpose: string) => asset!.images
     .filter(image=>!image.adopted && image.purpose.split('/')[0]===purpose)
     .reverse().sort((a,b)=>b.version.localeCompare(a.version,undefined,{numeric:true}));
@@ -81,11 +87,11 @@ export function ChloeModelDetail({ query, workspaceQuery }: { query: UseQueryRes
     </div>)}</div> : <p className="muted">暂无{purpose}其他版本。</p>;
   };
   const bodyImages = () => <>
-          <h2>{look ? '全身定装三视图（4:3）' : '基础全身三视图（1:1）'}{bodyImage && <span className="muted"> · {bodyImage.resource}@{bodyImage.version}</span>}</h2>
+          <h2>{look ? '全身定装三视图' : '基础全身三视图'}（4:3）{bodyImage && <span className="muted"> · {bodyImage.resource}@{bodyImage.version}</span>}</h2>
           <div>
             <UnderlineTabs label="当前采用三视图" items={look ? lookViews : originalView} selected={look ? view : 'original'} onChange={value=>{ if (look) select('view',value); }} />
           </div>
-          <div>{imageCard(bodyPurpose,bodyImage,look ? undefined : 1)}</div>
+          <div>{imageCard(bodyPurpose,bodyImage,look ? undefined : 4/3)}</div>
           <div>{otherVersions(bodyPurpose).length > 0 && <details><summary>其他版本</summary>
             <div className="chloe-assets-content">{references(bodyPurpose)}</div>
           </details>}</div>
@@ -112,9 +118,15 @@ export function ChloeModelDetail({ query, workspaceQuery }: { query: UseQueryRes
           <div>{imageCard('正面面部',faceImage)}</div>
           <div>{otherVersions('正面面部').length > 0 && <details><summary>其他版本</summary>{references('正面面部')}</details>}</div>
         </section>
-        <section className="panel chloe-model-image-column" aria-label="基础全身三视图">
-          {bodyImages()}
-        </section>
+        <div className="chloe-model-image-stack">
+          <section className="panel chloe-model-image-column" aria-label="头肩编辑底图">
+            <h2>头肩编辑底图（21:9）{headBase && <span className="muted"> · {headBase.readyForLook ? '造型用底图' : '历史底图，仅供对照'} {headBase.version} · 来源 {data.id} {headBase.sourceVersion}</span>}</h2>
+            <div>{imageCard('头肩编辑底图',headBase,21/9,bodyImage ? '当前全身版本待制作造型用头肩底图' : '基础全身三视图采用后裁排')}</div>
+          </section>
+          <section className="panel chloe-model-image-column" aria-label="基础全身三视图">
+            {bodyImages()}
+          </section>
+        </div>
       </div>}
       {tab==='looks' && (look ? <>
         <div className="chloe-look-detail">
@@ -129,8 +141,8 @@ export function ChloeModelDetail({ query, workspaceQuery }: { query: UseQueryRes
           </section>
           <div className="chloe-look-image-column">
             <section className="panel chloe-look-images" aria-label={lookFacePurpose}>
-              <h2>{lookFacePurpose}（16:9）{lookFaceImage && <span className="muted"> · {lookFaceImage.resource}@{lookFaceImage.version}</span>}</h2>
-              <div>{imageCard(lookFacePurpose,lookFaceImage,16/9)}</div>
+              <h2>{lookFacePurpose}（21:9）{lookFaceImage && <span className="muted"> · {lookFaceImage.resource}@{lookFaceImage.version}</span>}</h2>
+              <div>{imageCard(lookFacePurpose,lookFaceImage,21/9)}</div>
               {otherVersions(lookFacePurpose).length > 0 && <details><summary>其他版本</summary>
                 <div className="chloe-assets-content">{references(lookFacePurpose)}</div>
               </details>}
@@ -140,9 +152,12 @@ export function ChloeModelDetail({ query, workspaceQuery }: { query: UseQueryRes
         </div>
       </> : <section className="panel">
         {data.looks.length ? <div className="asset-media-grid">{data.looks.map(item=><AssetMediaCard key={item.id} title={`${item.id} · ${item.name}`} formal entry aspectRatio="natural" revision={0}
-          to={lookUrl(item.id)} item={{media:item.media,emptyLabel:'尚未采用全身三视图原图'}} />)}</div> : <p className="muted">暂无该模特的造型资料。</p>}
+          entryNote={adoptionCaption(item.adoptionCount)}
+          badge={chloeAssetStatusBadges[item.status]} to={lookUrl(item.id)} item={{media:item.media,emptyLabel:'尚未采用全身三视图原图'}} />)}</div> : <p className="muted">暂无该模特的造型资料。</p>}
       </section>)}
-      {(tab!=='looks' || look) && <ChloeAssetRecords sections={asset!.sections} />}
+      {(tab !== 'looks' || look) && <ChloeAssetAdoptions key={look?.id ?? data.id} asset={look?.id ?? data.id} />}
+      {(tab!=='looks' || look) && <ChloeAssetRecords key={`${data.id}/${look?.id || ''}`} sections={asset!.sections} lookId={look?.id}
+        url={`${api}/shared-models/${encodeURIComponent(data.id)}?${new URLSearchParams({view:look ? 'looks' : 'images',history:'true',...(look ? {look:look.id} : {})})}`} />}
       </div>
     </div>}
     {document ? <Preview project="" item={document} baseUrl={`${api}/shared-models/${encodeURIComponent(data!.id)}`} revision={0} close={() => setDocument(null)} />

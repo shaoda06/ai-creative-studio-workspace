@@ -273,6 +273,10 @@ Agent通过[统一入口](../.agents/skills/studio-comfyui/references/固定脚�
 
 ## 开发与验证
 
+### Chloe 读取与性能检查
+
+调整数据请求、缓存、目录校验或刷新策略，以及排查页面长时间加载时，先按[共用读取与性能检查](../.agents/skills/studio-workspace-browser/references/浏览后台开发维护规范.md#读取与性能检查)执行。该入口维护按需读取、失效条件、资源元数据读取、刷新间隔和跨工作区性能验收；缓存位置及留存见[存储规范](../.agents/skills/studio-workspace-browser/references/存储与测试媒体维护.md#项目解析缓存与服务日志)。
+
 准备测试夹具、真实链路或浏览器验收前，先执行[公共技术测试与隔离验证规则](../.agents/skills/studio-entry/维护规范.md#技术测试与隔离验证)，再使用下方开发命令。涉及下载包核验时，结束后按[下载核验包清理](../.agents/skills/studio-entry/references/项目整理与技术测试规范.md#下载核验包清理)完成副本清理和记录收尾。
 
 ### 网页反馈与规则同步

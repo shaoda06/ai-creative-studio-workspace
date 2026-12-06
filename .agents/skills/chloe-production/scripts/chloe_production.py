@@ -2,9 +2,9 @@
 import argparse
 from datetime import datetime
 import json
+from math import isfinite
 from pathlib import Path
 import re
-import math
 import sys
 
 SKILLS = Path(__file__).resolve().parents[2]
@@ -17,6 +17,8 @@ from songssx_browser import scene_playbacks
 SCENE_STAGE = '场次生成'
 SCENE_SLOT = '整场视频'
 STAGES = ('一采', '二采', SCENE_STAGE, '后处理')
+POSTPRODUCTION_KINDS = ('剪辑', '调色', '补帧', '音频')
+WHOLE_REVIEW_SEGMENT = 'P000'
 VIDEO_PURPOSE = re.compile(r'(P\d{3,})/(' + '|'.join(STAGES) + ')')
 
 
@@ -70,23 +72,7 @@ def fields(doc, heading):
 
 def plan(project, source='脚本.md'):
     doc = document(project, source)
-    result = {}
-    body=(project/source).read_text('utf-8-sig')
-    available=set(re.findall(r'^#{3,4} (SH\d{3,})(?:｜|\s)',body,re.M))
-    for row in records(doc, '分段计划'):
-        identity = row['分段编号']
-        if not re.fullmatch(r'P\d{3,}', identity) or identity in result:
-            raise ValueError('分段编号无效或重复：'+identity)
-        shots = row['镜头编号'].split('、')
-        if any(not re.fullmatch(r'SH\d{3,}', shot) for shot in shots) or len(shots) != len(set(shots)):
-            raise ValueError('镜头编号须用顿号分隔且不重复')
-        if not set(shots)<=available:
-            raise ValueError('分段计划引用了不存在的镜头')
-        duration = float(row['时长秒'])
-        if not math.isfinite(duration) or duration <= 0:
-            raise ValueError('分段时长必须大于零')
-        result[identity] = {'id': identity, 'duration': duration, 'shotIds': shots}
-    return doc, result
+    return doc, doc['segment_plan']
 
 
 def director_slot(value):
@@ -101,6 +87,96 @@ def director_slot(value):
     raise ValueError('导演表输出槽位须明确脚本版本、图表版本、候选编号和页码')
 
 
+def director_output_slot(plan, page):
+    return f"导演表/脚本{plan['source_version']}/图表{plan['chart_version']}/候选{plan['candidate']}/第{page}页"
+
+
+def validate_director_versions(sheets):
+    versions = {}
+    pages = set()
+    for sheet in sheets:
+        version = sheet['version']
+        number = int(version[1:])
+        page = (number, sheet['page'])
+        origin = (sheet['sourceVersion'], sheet.get('candidateNumber'))
+        if number in versions and versions[number] != (version, origin):
+            raise ValueError('同一图表版本不能混用来源脚本版本或候选编号：'+version)
+        if page in pages:
+            raise ValueError(f'同一图表版本的页码重复：{version} 第{sheet["page"]}页')
+        versions[number] = (version, origin)
+        pages.add(page)
+
+
+def review_outputs(project, root, item):
+    for output in item.get('review_outputs', []):
+        if 'playback' in output:
+            continue
+        if set(output) == {'label', 'postprocess', 'source'}:
+            local(project, output['postprocess'])
+            local(project, output['source'])
+        elif set(output) == {'label', 'resource'}:
+            media_reference(root, project/'制作记录.md', output['resource'])
+        else:
+            raise ValueError('审阅附加输出须为 label 和准确 resource 引用')
+
+
+def edit_intervals(project, record, duration):
+    """Read frame boundaries on the exported edit, never timings from a generation plan."""
+    if record['参数记录'] in MISSING:
+        return []
+    path = link_path(project, record['参数记录'])
+    if path.suffix.lower() != '.json' or not path.is_file():
+        return []
+    params = json.loads(path.read_text('utf-8-sig'))
+    if not isinstance(params, dict) or 'cuts' not in params:
+        return []
+    fps = params.get('fps', params.get('frame_rate'))
+    frames = params.get('frames', params.get('total_frames'))
+    cuts = params['cuts']
+    if type(frames) is not int or type(fps) not in (int, float) or not isinstance(cuts, list):
+        return []
+    starts = [0]
+    for cut in cuts:
+        frame = cut.get('timeline_frame', cut.get('frame')) if isinstance(cut, dict) else cut
+        if type(frame) is not int or not starts[-1] < frame < frames:
+            return []
+        starts.append(frame)
+    if not isfinite(fps) or fps <= 0 or frames <= 0 or abs(frames - duration * fps) > 1:
+        return []
+    return [{'id': f'P{n:03d}', 'start': start / fps, 'end': end / fps}
+            for n, (start, end) in enumerate(zip(starts, starts[1:] + [frames]), 1)]
+
+
+def postproduction_round(project, root, item, rounds, executions, outputs):
+    field = item['postproduction']
+    if set(item)-{'review_outputs'} != {'number', 'created_at', 'note', 'base_round', 'postproduction'}:
+        raise ValueError('整片后期轮次须登记来源轮次及整片输出')
+    if (not isinstance(field, dict) or set(field) != {'kind', 'execution', 'slot'}
+            or field['kind'] not in POSTPRODUCTION_KINDS):
+        raise ValueError('整片后期须填写有效的展示分类、执行编号及输出槽位')
+    base = item['base_round']
+    if type(base) is not int or base not in rounds:
+        raise ValueError('整片后期须引用既有来源轮次')
+    execution, slot = field['execution'], field['slot']
+    record, output = executions.get(execution), outputs.get((execution, slot))
+    if not record or record['执行类型'] != '视频处理' or record['执行状态'] != '已完成' or not output:
+        raise ValueError('整片后期须引用已完成的视频处理及实际输出')
+    reference = media_reference(root, project/'制作记录.md', output['资源引用'])
+    if (reference['owner'] != project.relative_to(root).as_posix() or not reference['resource_id'].startswith('VID-')
+            or (root/reference['file']).suffix.lower() != '.mp4'):
+        raise ValueError('整片后期须引用本视频的准确 MP4 版本')
+    if any(round_.get('postproduction') and round_['values'][0]['ref'] == reference for round_ in rounds.values()):
+        raise ValueError('同一整片后期输出已登记轮次')
+    if any(set(output) != {'label', 'resource'} for output in item.get('review_outputs', [])):
+        raise ValueError('整片后期的对照只作为审阅产出引用准确资源')
+    review_outputs(project, root, item)
+    duration = video_version(root, reference)['facts']['duration_seconds']
+    value = {'id': WHOLE_REVIEW_SEGMENT, 'stage': '后处理', 'run': f"R{item['number']:03d}",
+             'execution': execution, 'slot': slot, 'ref': reference, 'record': record, 'duration': duration}
+    cuts = edit_intervals(project, record, duration) if field['kind'] == '剪辑' else []
+    return {**item, 'values': [value], 'scene_source': None, 'edit_intervals': cuts}
+
+
 def state(project):
     project = Path(project).resolve()
     root = project.parent.parent
@@ -108,7 +184,7 @@ def state(project):
     doc = document(project, '制作记录.md')
     executions = {row['执行编号']: row for row in records(doc, '执行记录')}
     outputs = {(row['执行编号'], row['输出槽位']): row for row in records(doc, '输出记录')}
-    director_versions = {}; director_pages = set()
+    sheets = []
     for row in records(doc, '输出记录'):
         sheet = director_slot(row['输出槽位'])
         if sheet is None:
@@ -116,13 +192,8 @@ def state(project):
         reference = media_reference(root, project/'制作记录.md', row['资源引用'])
         if row['执行编号'] not in executions or reference['owner'] != project.relative_to(root).as_posix() or not reference['resource_id'].startswith('IMG-'):
             raise ValueError('导演表须关联原执行及本视频准确图片版本')
-        version = sheet['version']; page = (version, sheet['page'])
-        origin = (sheet['sourceVersion'], sheet.get('candidateNumber'))
-        if version in director_versions and director_versions[version] != origin:
-            raise ValueError('同一图表版本不能混用来源脚本版本或候选编号')
-        if page in director_pages:
-            raise ValueError('同一图表版本的页码重复')
-        director_versions[version] = origin; director_pages.add(page)
+        sheets.append(sheet)
+    validate_director_versions(sheets)
     candidates = {}
     for row in records(doc, '视频分段执行'):
         identity, stage, run, execution, slot = (row[key] for key in ('分段编号','制作阶段','候选版本','执行编号','输出槽位'))
@@ -144,14 +215,19 @@ def state(project):
         raise ValueError('制作轮次必须使用 format 1 和 rounds')
     rounds = {}; seen = set()
     for item in spec['rounds']:
-        required = {'number','created_at','note','script','segments'}
-        if not required <= item.keys() or set(item)-required-{'base_round','changed_segments','review_outputs'}:
+        if not {'number', 'created_at', 'note'} <= item.keys():
             raise ValueError('制作轮次字段不符合规范')
         number = item['number']
         if type(number) is not int or number != len(rounds)+1:
             raise ValueError('整片轮次从1起连续递增且不可重复')
         if datetime.fromisoformat(item['created_at']).tzinfo is None:
             raise ValueError('轮次时间须包含时区')
+        if 'postproduction' in item:
+            rounds[number] = postproduction_round(project, root, item, rounds, executions, outputs)
+            continue
+        required = {'number','created_at','note','script','segments'}
+        if not required <= item.keys() or set(item)-required-{'base_round','changed_segments','review_outputs'}:
+            raise ValueError('制作轮次字段不符合规范')
         source = local(project, item['script'])
         if source.parent != project/'历史版本' or not source.is_file():
             raise ValueError('轮次脚本须引用历史版本中的准确稿件')
@@ -199,16 +275,7 @@ def state(project):
             original = video_version(root, upstream['ref'])
             if abs(info['facts']['duration_seconds']-original['facts']['duration_seconds']) > 1/info['facts']['fps']+0.001:
                 raise ValueError('派生整片须保留原片时长及分段时间轴')
-        for output in item.get('review_outputs', []):
-            if 'playback' in output:
-                continue
-            if set(output) == {'label', 'postprocess', 'source'}:
-                local(project, output['postprocess'])
-                local(project, output['source'])
-                continue
-            if set(output) != {'label','resource'}:
-                raise ValueError('审阅附加输出须为 label 和准确 resource 引用')
-            media_reference(root, project/'制作记录.md', output['resource'])
+        review_outputs(project, root, item)
         seen.update((v['id'],v['execution'],v['slot']) for v in values)
         rounds[number] = {**item, 'values':values, 'scene_source':scene, 'playback':playbacks.get('whole')}
     for value in candidates.values():
@@ -331,6 +398,14 @@ def check_handoffs(value):
     return packages
 
 
+def review_segment_keys(row):
+    keys = {(v['id'], v['stage'], v['run']) for v in row['values']}
+    if row.get('edit_intervals'):
+        whole = row['values'][0]
+        keys.update((cut['id'], whole['stage'], whole['run']) for cut in row['edit_intervals'])
+    return keys
+
+
 def check(project):
     value = state(project)
     check_handoffs(value)
@@ -347,7 +422,10 @@ def check(project):
     from backend.services.review_notes import ProjectReviewNotes
     notes=ProjectReviewNotes().read(value['project']/'视频修改意见.json')
     identities={(v['id'],v['stage'],v['run']) for v in value['candidates'].values()}
-    rounds={n:{(v['id'],v['stage'],v['run']) for v in row['values']} for n,row in value['rounds'].items()}
+    rounds={n:review_segment_keys(row) for n,row in value['rounds'].items()}
+    for row in value['rounds'].values():
+        if 'postproduction' in row:
+            identities.update(rounds[row['number']])
     if any(note.number not in rounds for note in notes.rounds.values()) or any(
             (note.segment,note.stage,note.run) not in identities or note.roundNumber is not None and
             (note.segment,note.stage,note.run) not in rounds.get(note.roundNumber,set()) for note in notes.notes.values()):

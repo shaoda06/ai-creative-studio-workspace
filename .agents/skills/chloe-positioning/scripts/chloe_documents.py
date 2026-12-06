@@ -3,24 +3,26 @@ import argparse
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 import json
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import sys
 from urllib.parse import urlsplit
 
-from chloe_init import ASSETS, SKILLS, asset_template_skill, resources, workspace_path, project_path
+from chloe_init import ASSETS, SKILLS, asset_template_skill, resources, project_path
 
 sys.path.insert(0, str(SKILLS / 'studio-storyboard/scripts'))
 from storyboard_fields import read_shots
 
 MISSING = {'待确定', '待核实', '未取得', '不适用', '无'}
+DEFAULT_OUTFIT_STYLE = '未分类'
 DISPLAY_IMAGE_SUFFIXES = {'.png', '.jpg', '.jpeg', '.webp'}
 LINK = re.compile(r'\[([^\]\n]+)\]\(<([^>\n]+)>\)')
 MEDIA = re.compile(r'\[(共用|本视频):((?:IMG|VID|AUD)-[a-zA-Z0-9-]+)@(V[0-9]{3,})\]\(<([^>\n]+)>\)')
 PREFIXES = {'事项编号': 'I', '记录编号': 'B', '事实编号': 'F', '条件编号': 'C', '卖点编号': 'S',
             '执行编号': 'E', '审阅编号': 'R', '返修编号': 'X', '交接编号': 'J',
             '发布编号': 'P', '采集编号': 'D', '复盘编号': 'R', '验证编号': 'T', '修订编号': 'U',
-            '核对编号': 'K', '镜头编号': 'SH', '资料编号': 'Q'}
+            '核对编号': 'K', '镜头编号': 'SH', '资料编号': 'Q', '成片编号': 'CF'}
+SOUND_TYPES = ('背景音乐', '环境声', '音效', '人物声音参考')
 REQUIRED_ASSET_IMAGES = {
     '模特说明.md': ('正面面部', '全身三视图原图'),
     '造型说明.md': ('造型面部三视图', '全身三视图原图', '全身三视图遮面版'),
@@ -129,10 +131,42 @@ def media_reference(root, path, value):
     target = resources.version_file(owner, identity, version)
     if not target.is_file() or not (target.parent/'版本信息.json').is_file():
         raise ValueError('资源版本尚未完整保存：'+value)
-    if Path(href).is_absolute() or (path.parent/href).resolve() != target:
+    relative = Path(href.replace('\\', '/'))
+    if relative.is_absolute() or PureWindowsPath(href).drive or (path.parent/relative).resolve() != target:
         raise ValueError('资源链接与准确版本不一致：'+value)
     return {'owner': owner.relative_to(root).as_posix(), 'resource_id': identity, 'version': version,
             'file': target.relative_to(root).as_posix()}
+
+
+def approved_head_candidate(root, document, doc, source, review_id):
+    """Resolve the approved native candidate and its crop against the adopted full body."""
+    owner = root / '综合资料'
+    candidate = resources.local(owner, source)
+    meta = json.loads((candidate.parent / '版本信息.json').read_text('utf-8-sig'))
+    facts = meta['facts']
+    if (meta['origin'] != 'generated' or not meta.get('parent')
+            or facts['width'] < 1540 or facts['height'] < 660):
+        raise ValueError('头肩超分须使用尺寸合格的原生校准整图')
+    def file_of(row, field):
+        return root / media_reference(root, document, row[field])['file']
+    review = next((row for row in records(doc, '审阅记录') if row['审阅编号'] == review_id), None)
+    if not review or review['审阅结论'] != '通过' or file_of(review, '对象引用') != candidate:
+        raise ValueError('头肩超分输入须与审阅通过的原生整图一致')
+    full = next((row for row in records(doc, '当前采用') if row['用途'] == '全身三视图原图'), None)
+    crop = resources.local(owner, meta['parent']['file'])
+    crop_meta = json.loads((crop.parent / '版本信息.json').read_text('utf-8-sig'))
+    if (not full or crop_meta['origin'] != 'process' or not crop_meta.get('parent')
+            or resources.local(owner, crop_meta['parent']['file']) != file_of(full, '资源引用')):
+        raise ValueError('校准图的裁排来源与现行全身图不一致')
+    outputs = [row for row in records(doc, '输出记录') if file_of(row, '资源引用') == candidate]
+    portrait = next((row for row in records(doc, '当前采用') if row['用途'] == '正面面部'), None)
+    if len(outputs) != 1 or not portrait:
+        raise ValueError('须有原生校准执行和已采用的正面图')
+    inputs = {file_of(row, '资源引用') for row in records(doc, '输入记录')
+              if row['执行编号'] == outputs[0]['执行编号']}
+    if not {crop, file_of(portrait, '资源引用')}.issubset(inputs):
+        raise ValueError('校准执行输入须包含同源裁排图和已采用正面图')
+    return meta, crop_meta['parent']
 
 
 def value_check(field, value, choices):
@@ -157,12 +191,33 @@ def value_check(field, value, choices):
         raise ValueError('脚本版本须为v01等格式')
 
 
-def read_document(root, path, source, substitutions, *, body=None):
+def outfit_style_name(value):
+    value = value.strip()
+    if (not value or value in MISSING or not value.isprintable()
+            or any(char in value for char in '|<>[]') or value in {'-', '—', 'TODO', '同上'} or '{{' in value):
+        raise ValueError('请输入有效的风格名称，名称须为一行文字且不能含 |、<、>、[、]')
+    return value
+
+
+def outfit_styles(value):
+    if isinstance(value, str):
+        value = json.loads(value) if value.startswith('[') else [value]
+    if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+        raise ValueError('风格须为名称或名称列表')
+    names = list(dict.fromkeys(outfit_style_name(item) for item in value))
+    return [name for name in names if name != DEFAULT_OUTFIT_STYLE] or [DEFAULT_OUTFIT_STYLE]
+
+
+def read_document(root, path, source, substitutions, *, body=None, check_references=True, publication=None):
+    from chloe_publication_records import PUBLICATION_LINK, versioned
+
+    actual = parse(path.read_text('utf-8') if body is None else body)
+    if path.name == '发布资料.md' and versioned(actual):
+        source = template('chloe-handoff', '发布资料多版本模板.md')
     text = source.read_text('utf-8')
     for key, value in substitutions.items():
         text = text.replace('{{'+key+'}}', value)
     expected = parse(text)
-    actual = parse(path.read_text('utf-8') if body is None else body)
     if actual['title'] != expected['title']:
         raise ValueError('标题、对象编号或名称与模板／目录不一致')
     if [s['heading'] for s in actual['sections']] != [s['heading'] for s in expected['sections']]:
@@ -170,6 +225,8 @@ def read_document(root, path, source, substitutions, *, body=None):
     choices = enums()
     for section, schema in zip(actual['sections'], expected['sections']):
         tables = schema['tables']
+        if path.name == 'README.md' and section['heading'] == '发布记录' and PUBLICATION_LINK in section['text']:
+            tables = []
         if section['heading'] == '镜头与分镜' and section['tables']:
             # Previously filed scripts used this table, which remains readable.
             tables = [{'columns': ['镜头编号', '时长秒', '景别与构图', '主体与商品动作', '商品可见细节',
@@ -195,8 +252,13 @@ def read_document(root, path, source, substitutions, *, body=None):
                 expected_names = [r[0] for r in base['rows']]
                 if path.name in REQUIRED_ASSET_IMAGES and section['heading'] == '资产身份' and '资产状态' not in names:
                     expected_names.remove('资产状态')  # Existing records default to 制作中.
-                if path.name == '服装说明.md' and section['heading'] == '服装信息' and names == ['服装说明']:
-                    expected_names = names  # Older records remain readable without classification.
+                if path.name == '服装说明.md' and section['heading'] == '服装信息':
+                    if names == ['服装说明']:
+                        expected_names = names  # Older records remain readable without a clothing form.
+                    elif '风格' not in names:
+                        expected_names.remove('风格')  # Existing outfits default to 未分类.
+                if path.name == '声音说明.md' and section['heading'] == '声音信息' and names == ['声音说明']:
+                    expected_names = names  # Existing sound records describe voice references.
                 if names != expected_names:
                     raise ValueError(section['heading']+'：固定字段缺失、重复、改名或顺序改变')
             seen = set()
@@ -205,12 +267,18 @@ def read_document(root, path, source, substitutions, *, body=None):
                 pairs = [row] if fixed else zip(tab['columns'], row)
                 for field, value in pairs:
                     value_check(field, value, choices)
+                    if field == '资料版本' and not re.fullmatch(r'V\d{3,}', value):
+                        raise ValueError('资料版本须为 V001 等格式')
+                    if field == '发布范围' and value not in {'纳入', '备选', '停用', '待确认'}:
+                        raise ValueError('发布范围须为纳入、备选、停用或待确认')
                     if fixed and field in ('视频编号','资产编号','商品编号') and dict(base['rows'])[field] == substitutions.get('identity') and value != substitutions['identity']:
                         raise ValueError(field+'与目录不符')
                     if field in ('资产名称','视频名称','商品名称') and fixed and value != substitutions.get('title'):
                         raise ValueError(field+'与目录不符')
                     if field == '资产类型' and value != dict(base['rows'])[field]:
                         raise ValueError('资产类型与模板不符')
+                    if not check_references:
+                        continue
                     if field in ('资源引用','横版封面引用','竖版封面引用') and value not in MISSING:
                         ref = media_reference(root, path, value)
                         if field.endswith('封面引用') and Path(ref['file']).suffix.lower() not in resources.KINDS['图片']:
@@ -234,6 +302,8 @@ def read_document(root, path, source, substitutions, *, body=None):
                     key = (row[0],)
                     if section['heading'] in ('输入记录','输出记录'):
                         key = (row[0], row[1])
+                    elif section['heading'] == '发布资料' and '资料版本' in record:
+                        key = (row[0], row[1])
                     elif section['heading'] == '效果数据':
                         key = (record['采集编号'],record['指标名称'],record['统计口径'])
                     elif field not in PREFIXES and section['heading'] not in ('当前采用','选品列表'):
@@ -241,8 +311,18 @@ def read_document(root, path, source, substitutions, *, body=None):
                     if key in seen:
                         raise ValueError(section['heading']+'：记录身份重复 '+str(key))
                     seen.add(key)
-    check_relations(root, path, actual)
+    if check_references:
+        check_relations(root, path, actual, publication=publication)
+    elif path.name in REQUIRED_ASSET_IMAGES:
+        status = asset_status(path, actual)
+        if status['status'] == '可用' and status['missing_images']:
+            raise ValueError('资产登记为可用前须采用：' + '、'.join(status['missing_images']))
     return actual
+
+
+def sound_type(doc):
+    info = {row['字段']: row['内容'] for row in records(doc, '声音信息')}
+    return info.get('声音分类', SOUND_TYPES[-1])
 
 
 def records(doc, heading):
@@ -256,6 +336,47 @@ def asset_status(path, doc):
     required = REQUIRED_ASSET_IMAGES[path.name]
     return {'id': identity['资产编号'], 'name': identity['资产名称'], 'status': identity.get('资产状态', '制作中'),
             'missing_images': [purpose for purpose in required if purpose not in adopted]}
+
+
+def registration_status(root, path, doc):
+    """Check today's registration requirements without rewriting historical approvals."""
+    state = asset_status(path, doc)
+    if path.name != '模特说明.md':
+        return state
+    missing = '同源校准头肩底图的超分登记'
+    state['missing_images'].append(missing)
+    if len(state['missing_images']) > 1:
+        return state
+
+    full = next(row for row in records(doc, '当前采用') if row['用途'] == '全身三视图原图')
+    source = media_reference(root, path, full['资源引用'])
+    use = f"{state['id']} {source['version']} 现行头肩编辑底图"
+    links = [r['说明文件'] for r in records(doc, '关联资料') if r['用途'] == use]
+    if not links:
+        return state
+    if len(links) != 1 or not (link := LINK.fullmatch(links[0])):
+        raise ValueError('当前全身源版须有唯一的头肩底图登记链接')
+    record = resources.local(path.parent, link[2])
+    base = json.loads(record.read_text('utf-8-sig'))
+    if not base.get('review') or not base.get('verification'):
+        return state  # Older crop-only records are valid previews.
+
+    owner = root / '综合资料'
+    output, = [media_reference(root, path, row['资源引用']) for row in records(doc, '输出记录')
+               if row['执行编号'] == base['execution']]
+    file = root / output['file']
+    meta = json.loads((file.parent / '版本信息.json').read_text('utf-8-sig'))
+    native, _ = approved_head_candidate(root, path, doc, base['approved_file'], base['review'])
+    if (base['source_version'] != f"{source['resource_id']}@{source['version']}"
+            or base['output_version'] != f"{output['resource_id']}@{output['version']}"
+            or file != resources.local(owner, base['actual_result'])
+            or meta['origin'] != 'process' or meta['parent']['file'] != native['file']
+            or resources.local(owner, meta['producer']) != record.parent
+            or any(meta['facts'][axis] != max(8, round(native['facts'][axis]*2/8)*8)
+                   for axis in ('width', 'height'))):
+        raise ValueError('头肩超分登记与现行全身图或实际输出不一致')
+    state['missing_images'].remove(missing)
+    return state
 
 
 def verification_reference(root, path, identity, href):
@@ -341,7 +462,7 @@ def check_outfit_sources(root, path, doc, source):
     raise ValueError('合成套装登记为可用前须关联正式图的已完成生图执行，并记录 1–5 项准确图片输入')
 
 
-def check_relations(root, path, doc):
+def check_relations(root, path, doc, *, publication=None):
     if path.name == '服装说明.md':
         info = {row['字段']: row['内容'] for row in records(doc, '服装信息')}
         form = info.get('服装形态')
@@ -349,6 +470,8 @@ def check_relations(root, path, doc):
             raise ValueError('单件须填写部位，套装来源填不适用')
         if form == '套装' and (info['套装来源'] in MISSING or info['组成与穿法'] in MISSING or info['部位'] != '不适用'):
             raise ValueError('套装须填写来源及组成与穿法，部位填不适用')
+        if form == '套装' and '风格' in info:
+            outfit_styles(info['风格'])
     if path.name == ASSETS['参考视频'][2]:
         info = {row['字段']: row['内容'] for row in records(doc, '参考视频信息')}
         if info['播放版本引用'] not in MISSING:
@@ -383,6 +506,9 @@ def check_relations(root, path, doc):
                 if Path(ref['file']).suffix.lower() not in DISPLAY_IMAGE_SUFFIXES:
                     raise ValueError(path.stem+'：'+heading+'须引用PNG、JPEG或WebP图片')
     if path.name == '声音说明.md':
+        category = sound_type(doc)
+        if category not in SOUND_TYPES:
+            raise ValueError('声音分类须为' + '、'.join(SOUND_TYPES))
         for heading in ('参考版本', '当前采用'):
             for row in records(doc, heading):
                 purpose = row['用途']
@@ -391,13 +517,17 @@ def check_relations(root, path, doc):
                 if heading == '当前采用' and purpose != '声音参考':
                     raise ValueError('声音当前采用只登记声音参考')
                 ref = media_reference(root, path, row['资源引用'])
+                if ref['owner'] != '综合资料':
+                    raise ValueError('声音资产须引用本项目的准确共用版本')
                 suffix = Path(ref['file']).suffix.lower()
-                allowed = resources.KINDS['音频'] if purpose == '声音参考' else resources.KINDS['音频'] | resources.KINDS['视频']
+                allowed = resources.KINDS['音频']
+                if purpose == '声音原始参考' and category == SOUND_TYPES[-1]:
+                    allowed = allowed | resources.KINDS['视频']
                 if suffix not in allowed:
                     raise ValueError('声音参考须为音频，原始参考须为音频或视频')
         for row in records(doc, '关联资料'):
-            if row['关系'] == '模特' and not re.fullmatch(r'M\d{3,}', row['对象编号']):
-                raise ValueError('关联模特须使用M编号')
+            if row['关系'] == '模特' and (category != SOUND_TYPES[-1] or not re.fullmatch(r'M\d{3,}', row['对象编号'])):
+                raise ValueError('人物声音参考的关联模特须使用M编号')
     current = {r['字段']:r['内容'] for r in records(doc,'定位与当前进度')}
     if current and current['商品编号'] not in MISSING:
         linked_object(root,path,current['商品编号'],current['商品资料'],'G')
@@ -439,8 +569,8 @@ def check_relations(root, path, doc):
     script = {r['字段']:r['内容'] for r in records(doc,'脚本信息')}
     if script and script['脚本状态'] == '已确认' and any(script[k] in MISSING for k in ('确认依据','确认时间')):
         raise ValueError('已确认脚本缺少确认依据或时间')
-    if script and records(doc, '分段计划'):
-        check_segment_plan(doc, script['计划时长秒'])
+    if script:
+        doc['segment_plan'] = check_segment_plan(doc, script['计划时长秒'])
     executions = {r['执行编号'] for r in records(doc,'执行记录')}
     if path.name == '场景说明.md':
         for row in records(doc, '执行记录'):
@@ -476,6 +606,11 @@ def check_relations(root, path, doc):
                 raise ValueError('实际共用输入与共用引用表不一致')
         elif row['共用引用键'] != '不适用':
             raise ValueError('非视频共用输入的引用键须为不适用')
+    from chloe_publication_records import PUBLICATION_LINK, read_publication, validate, versioned
+
+    if versioned(doc):
+        validate(owner, path, doc)
+        return
     for row in records(doc, '发布资料'):
         if row['成片文件'] not in MISSING:
             match = LINK.fullmatch(row['成片文件'])
@@ -515,11 +650,21 @@ def check_relations(root, path, doc):
                 raise ValueError('已发布记录缺少实际授权或手动发布反馈依据')
             if not has_evidence(path, row['结果证据']):
                 raise ValueError('已发布记录的发布结果证据须链接原文件或来源URL')
-    if current:
+    history = records(doc, '发布记录')
+    linked_publication = any(section['heading'] == '发布记录' and PUBLICATION_LINK in section['text']
+                             for section in doc['sections'])
+    if current and linked_publication:
+        if publication is None:
+            publication = read_publication(root, owner)
+        if not versioned(publication) or current['视频状态'] == '已发布':
+            raise ValueError('新版发布记录须统一登记在发布资料，README 只保留制作状态')
+        history = records(publication, '发布记录')
+        doc['publication'] = publication
+    elif current:
         published = any(r['发布进展'] == '已发布' for r in records(doc,'发布记录'))
         if (current['视频状态'] == '已发布') != published:
             raise ValueError('视频状态与实际已发布记录不一致')
-    publication_rows = {r['发布编号']: r for r in records(doc, '发布记录')}
+    publication_rows = {r['发布编号']: r for r in history}
     for row in records(doc,'效果数据'):
         if row['发布编号'] not in publication_rows:
             raise ValueError('效果数据引用不存在的发布编号')
@@ -596,27 +741,61 @@ def check_relations(root, path, doc):
 
 
 def check_segment_plan(doc, total_duration):
+    planned = records(doc, '分段计划')
+    if not planned:
+        return {}
     section = next(section for section in doc['sections'] if section['heading'] == '镜头与分镜')
     shots = [(shot['fields']['镜号'], shot['fields']['时长'].removesuffix('秒').strip()) for shot in section['shots']]
     if section['tables']:
         shots = [(row['镜头编号'], row['时长秒']) for row in records(doc, '镜头与分镜')]
-    planned = records(doc, '分段计划')
+    if any(not re.fullmatch(r'SH\d{3,}', identity) for identity, _ in shots):
+        raise ValueError('分段计划须引用实际镜号')
     segment_ids = [row['分段编号'] for row in planned]
     if len(segment_ids) != len(set(segment_ids)):
         raise ValueError('分段编号重复')
-    covered = [identity for row in planned for identity in row['镜头编号'].split('、')]
-    if covered != [identity for identity, _ in shots]:
-        raise ValueError('分段计划须按脚本顺序完整覆盖每个镜头一次，不得漏镜、重复或乱序')
-    if any(value in MISSING or Decimal(value) <= 0 for _, value in shots):
+    if not shots or any(value in MISSING or Decimal(value) <= 0 for _, value in shots):
         raise ValueError('已分段的镜头须填写大于零的实际计划时长')
-    durations = {identity: Decimal(value) for identity, value in shots}
-    for row in planned:
-        if not re.fullmatch(r'P\d{3,}', row['分段编号']):
-            raise ValueError('分段编号格式错误')
-        if row['时长秒'] in MISSING or Decimal(row['时长秒']) != sum(durations[identity] for identity in row['镜头编号'].split('、')):
-            raise ValueError(row['分段编号']+'计划时长须等于所含镜头时长之和')
-    if total_duration not in MISSING and Decimal(total_duration) != sum(durations.values()):
+    spans = []
+    shot_end = Decimal(0)
+    for identity, value in shots:
+        shot_start = shot_end
+        shot_end += Decimal(value)
+        spans.append((identity, shot_start, shot_end))
+    if total_duration not in MISSING and Decimal(total_duration) != shot_end:
         raise ValueError('脚本计划总时长须等于全部镜头及分段时长之和')
+    result = {}
+    segment_end = Decimal(0)
+    for row in planned:
+        segment = row['分段编号']
+        if not re.fullmatch(r'P\d{3,}', segment):
+            raise ValueError('分段编号格式错误')
+        if row['时长秒'] in MISSING or Decimal(row['时长秒']) <= 0:
+            raise ValueError(segment+'的分段时长必须大于零')
+        duration = Decimal(row['时长秒'])
+        seconds = float(duration)
+        if not 0 < seconds < float('inf'):
+            raise ValueError(segment+'的分段时长必须为有限正数')
+        segment_start = segment_end
+        segment_end += duration
+        if segment_end > shot_end:
+            raise ValueError(segment+'的分段范围超出脚本时长')
+        covered = [(identity, start, end) for identity, start, end in spans
+                   if start < segment_end and segment_start < end]
+        identities = [identity for identity, _, _ in covered]
+        if identities != row['镜头编号'].split('、'):
+            raise ValueError(segment+'的镜号须按顺序对应本段实际覆盖，且每段内只出现一次')
+        entry = {'id': segment, 'duration': seconds, 'shotIds': identities}
+        if any(start < segment_start or end > segment_end for _, start, end in covered):
+            entry['shotRanges'] = []
+            for identity, start, end in covered:
+                lo, hi = max(start, segment_start), min(end, segment_end)
+                entry['shotRanges'].append({'id': identity, 'start': float(lo-segment_start),
+                                            'duration': float(hi-lo), 'shotStart': float(lo-start),
+                                            'shotEnd': float(hi-start)})
+        result[segment] = entry
+    if segment_end != shot_end:
+        raise ValueError('分段计划须覆盖完整脚本时长')
+    return result
 
 
 def check_system(root, owner):
@@ -683,6 +862,8 @@ def check_manifest(owner, path):
 
 
 def check_workspace(root, only=None):
+    from chloe_publication_records import PUBLICATION_LINK, versioned
+
     results = []; errors = []
     entries = list(documents(root))
     if only is not None:
@@ -691,7 +872,12 @@ def check_workspace(root, only=None):
             raise ValueError('不是已登记的Chloe固定文档：'+str(only))
     for path, source, fields in entries:
         try:
-            read_document(root,path,source,fields)
+            doc = read_document(root, path, source, fields)
+            if path.name == '发布资料.md' and versioned(doc):
+                readme = parse((path.parent/'README.md').read_text('utf-8'))
+                if not any(section['heading'] == '发布记录' and PUBLICATION_LINK in section['text']
+                           and not section['tables'] for section in readme['sections']):
+                    raise ValueError('新版发布资料须在 README 发布记录保留唯一入口链接')
             results.append(path.relative_to(root).as_posix())
         except (ValueError, KeyError, TypeError, OSError) as error:
             errors.append({'file':str(path),'error':str(error)})
@@ -721,7 +907,7 @@ def main():
         print(json.dumps(result,ensure_ascii=False,indent=2))
         raise SystemExit(1 if result['errors'] else 0)
     if args.action == 'asset-status':
-        assets = [asset_status(entry[0], read_document(root, *entry)) for entry in documents(root)
+        assets = [registration_status(root, entry[0], read_document(root, *entry)) for entry in documents(root)
                   if entry[0].name in REQUIRED_ASSET_IMAGES and (path is None or entry[0].resolve() == path)]
         if path is not None and not assets:
             parser.error('不是已登记的Chloe共用图片资产说明')

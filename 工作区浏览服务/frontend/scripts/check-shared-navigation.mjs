@@ -207,6 +207,67 @@ export async function checkSharedNavigation(page, width, selfTest) {
     assert.ok(currentRow.badgeTop < currentRow.titleBottom && currentRow.badgeBottom > currentRow.titleTop && currentRow.badgeHeight < 30, `${name}: 长文字可换行，当前标记仍在右侧同一行`);
     await combo.press('Escape');
   }
+  const searchCreate = showcase.getByRole('region',{name:'搜索或新建选项',exact:true});
+  const openSearchCreate = searchCreate.getByRole('button',{name:'搜索或新建示例选项',exact:true});
+  const searchCreateMenu = page.getByRole('group',{name:'搜索或新建示例选项',exact:true});
+  const searchCreateInput = searchCreateMenu.getByRole('searchbox',{name:'输入示例名称',exact:true});
+  const actions = searchCreateMenu.locator('.search-create-actions');
+  const applyAction = actions.getByRole('button',{name:'应用',exact:true});
+  const createAction = searchCreateMenu.getByRole('button',{name:'新建',exact:true});
+  await openSearchCreate.click();
+  const [triggerBox, menuBox] = await Promise.all([openSearchCreate.boundingBox(), searchCreateMenu.boundingBox()]);
+  const contentWidth = await searchCreate.evaluate(el => {
+    const style = getComputedStyle(el);
+    return el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  });
+  assert.ok(Math.abs(triggerBox.width - contentWidth) <= 1 &&
+    Math.abs(triggerBox.width - menuBox.width) <= 1 && Math.abs(triggerBox.x - menuBox.x) <= 1,
+  `${width}/搜索新建按钮占满内容区，菜单同宽对齐`);
+  await fits(searchCreateMenu, `${width}/搜索新建菜单`);
+  assert.equal(await searchCreateInput.evaluate(el => {
+    const style = getComputedStyle(el);
+    return document.activeElement === el && style.outlineWidth !== '0px' &&
+      parseFloat(style.outlineOffset) < 0 && style.outlineColor === style.borderTopColor;
+  }),true);
+  assert.equal(await applyAction.isDisabled(),true);
+  assert.equal(await createAction.count(),0);
+  await searchCreateInput.fill('通');
+  assert.equal(await applyAction.isDisabled(),true);
+  assert.equal(await createAction.isEnabled(),true);
+  assert.equal(await searchCreateMenu.getByRole('checkbox',{name:'通勤',exact:true}).count(),1);
+  await searchCreateInput.fill(' 通勤 ');
+  assert.equal(await searchCreateMenu.getByRole('checkbox').count(),1);
+  assert.equal(await searchCreateMenu.locator('.status-badge.status-blue').textContent(),'通勤');
+  assert.equal(await createAction.count(),0);
+  assert.equal(await applyAction.isDisabled(),true);
+  await searchCreateInput.press('ArrowDown');
+  await page.keyboard.press('Space');
+  const [applyBox, applyRow] = await Promise.all([applyAction.boundingBox(), actions.boundingBox()]);
+  assert.ok(Math.abs(applyBox.x + applyBox.width - applyRow.x - applyRow.width) <= 1);
+  await applyAction.click();
+  await searchCreate.getByText('当前选项 通勤',{exact:true}).waitFor();
+  await openSearchCreate.click();
+  await searchCreateInput.fill('简约');
+  const [createBox, createSearchBox] = await Promise.all([createAction.boundingBox(), searchCreateInput.boundingBox()]);
+  assert.ok(createBox.x >= createSearchBox.x + createSearchBox.width && Math.abs(createBox.y - createSearchBox.y) <= 1);
+  assert.equal(await applyAction.isDisabled(),true);
+  await createAction.click();
+  const newOption = searchCreateMenu.getByRole('checkbox',{name:'简约',exact:true});
+  await newOption.waitFor();
+  assert.ok(await newOption.isChecked());
+  assert.equal(await searchCreateInput.inputValue(),'');
+  await searchCreate.getByText('当前选项 通勤',{exact:true}).waitFor();
+  await applyAction.click();
+  await searchCreate.getByText('当前选项 通勤、简约',{exact:true}).waitFor();
+  await openSearchCreate.click();
+  const commuteOption = searchCreateMenu.getByRole('checkbox',{name:'通勤',exact:true});
+  await commuteOption.uncheck();
+  assert.equal(await applyAction.isEnabled(),true);
+  await commuteOption.check();
+  assert.equal(await applyAction.isDisabled(),true);
+  await searchCreateInput.press('Escape');
+  await searchCreateMenu.waitFor({state:'hidden'});
+  assert.equal(await openSearchCreate.evaluate(el=>document.activeElement===el),true);
   await showcase.getByRole('button', { name: '按钮与切换', exact: true }).click();
   const demo = showcase.getByRole('navigation', { name: '长文字页签演示', exact: true });
   await demo.getByRole('button').last().click();
@@ -227,6 +288,18 @@ export async function checkSharedNavigation(page, width, selfTest) {
   await reset.click();
   assert.equal(await reset.count(), 0);
   await stable(endDemo, endBefore, `${width}/展示页末项靠右`);
+  const inlineDemo = showcase.getByRole('navigation',{name:'行内搜索页签示例',exact:true});
+  const inlineSearch = inlineDemo.getByRole('searchbox',{name:'页签内示例搜索',exact:true});
+  const [inlineBar, inlineFirst, inlineLast, searchBox] = await Promise.all([
+    inlineDemo.boundingBox(), inlineDemo.getByRole('button').first().boundingBox(),
+    inlineDemo.getByRole('button').last().boundingBox(), inlineSearch.boundingBox(),
+  ]);
+  assert.ok(searchBox.x > inlineFirst.x + inlineFirst.width &&
+    searchBox.x - (inlineFirst.x + inlineFirst.width) <= 28 &&
+    Math.abs(inlineLast.x + inlineLast.width - inlineBar.x - inlineBar.width) <= 1);
+  await inlineSearch.fill('O001');
+  assert.equal(await inlineSearch.inputValue(),'O001');
+  await fits(inlineDemo,`${width}/展示页行内搜索`);
   if (selfTest) {
     await demo.scrollIntoViewIfNeeded();
     const screenshot = join(tmpdir(), `nora-navigation-${width}-${process.pid}.png`);

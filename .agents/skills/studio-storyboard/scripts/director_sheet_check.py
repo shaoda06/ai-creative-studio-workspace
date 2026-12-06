@@ -6,19 +6,26 @@ import re
 from storyboard_fields import read_shots
 
 TEMPLATE = Path(__file__).resolve().parents[1] / 'templates/导演分镜表模板.md'
-COLUMNS = tuple(re.search(r'^\| 镜号 .*$', TEMPLATE.read_text('utf-8'), re.M)[0].strip('|').split(' | '))
-COLUMNS = tuple(value.strip() for value in COLUMNS)
+template_text = TEMPLATE.read_text('utf-8')
+layout = template_text.split('## 画面版式\n\n', 1)[1]
+DRAWING_STYLE, example = layout.split('```markdown\n', 1)
+PAGE_HEADER = '\n'.join(example.splitlines()[:2])
+COLUMNS = tuple(value.strip() for value in re.search(r'^\| 镜号 .*$', example, re.M)[0].strip('|').split('|'))
 
 
 def check_plan(path):
     path = Path(path)
     plan = json.loads(path.read_text('utf-8-sig'))
+    return validate_plan(plan, path.parent)
+
+
+def validate_plan(plan, directory):
     for key in ('object', 'source', 'source_version', 'chart_version'):
         if not isinstance(plan[key], str) or not plan[key].strip():
             raise ValueError('制作计划缺少实际' + key)
     if type(plan['candidate']) is not int or plan['candidate'] < 1:
         raise ValueError('候选编号须为正整数')
-    source = (path.parent / plan['source']).resolve()
+    source = (directory / plan['source']).resolve()
     shots = read_shots(source.read_text('utf-8-sig'), tuple(plan['extra_fields']))
     ids = [shot['fields']['镜号'] for shot in shots]
     if len(ids) != len(set(ids)):

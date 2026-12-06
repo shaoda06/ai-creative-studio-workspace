@@ -1,15 +1,17 @@
 """Chloe's reference projection into the complete public ProductionWorkbench."""
 import json
 from math import isclose
-from pathlib import Path
 from functools import cache
 import re
 from urllib.parse import quote
 
-from chloe_production import (state, local, link_path, fields, document, plan, director_slot, STAGES,
+from chloe_production import (state, local, link_path, fields, document, director_slot, STAGES,
                               prompt_sections, check_handoffs, scene_source, timeline_values, upstream_candidate,
-                              SCENE_SLOT, VIDEO_PURPOSE)
+                              review_segment_keys, SCENE_SLOT, VIDEO_PURPOSE)
 from chloe_documents import records, media_reference, MISSING
+from chloe_publication_records import video_progress
+from backend.chloe_read_cache import read_document
+from chloe_documents import template
 from backend.parsers import documents
 from backend.services.workspaces import jianying_links
 from backend.services.scene_postprocess import review_output
@@ -17,7 +19,7 @@ import execution_records as recordio
 from project_paths import input_file
 from h3_browser_context import request_context, empty_context
 from prepared_documents import read_journal
-from songssx_browser import songssx_contexts, songssx_scene, set_scene_playback
+from songssx_browser import playback_video, songssx_contexts, songssx_scene, set_scene_playback
 from songssx_workflow import PLANNER, WORKFLOW
 
 
@@ -144,7 +146,7 @@ def context_for(data, api, candidate, active=None, bindings=None):
     return result
 
 
-def video(data,api,value,adopted_refs):
+def video(data,api,value,adopted_refs, *, summary=False):
     reference=value['ref']; project=data['project']
     path=data['root']/reference['file'] if reference else None
     key=path.relative_to(project).as_posix() if path else 'pending/'+value['execution']+'/'+value['slot']
@@ -155,7 +157,7 @@ def video(data,api,value,adopted_refs):
     return {'key':key,'url':file_url(api,key) if path else '', 'stage':value['stage'],'run':value['run'],
             'approved':approved,'adoptionKnown':True,'candidateNumber':int(value['run'][1:]),
             'fileRevision':f'{info.st_size}:{info.st_mtime_ns}' if info else '',
-            'context':context_for(data,api,value),'deliveryStatus':'已取回' if path else '未取回',
+            'context':empty_context(None) if summary else context_for(data,api,value),'deliveryStatus':'已取回' if path else '未取回',
             'taskStatus':task_state.get('status',value['record']['执行状态']),
             'taskStateUrl':file_url(api,(task_record[1]/'后台任务状态.json').relative_to(project).as_posix()) if task_state else '',
             'checkedAt':task_state.get('updated_at','')}
@@ -195,13 +197,24 @@ def adopted_video_refs(data, readme):
             if VIDEO_PURPOSE.fullmatch(row['用途']) or row['用途'] == SCENE_SLOT}
 
 
-def segment_data(data, api, adopted_refs, part):
-    segments={key:{**item,'scriptHtml':part('脚本.md',item['shotIds']),
+def segment_script(part, source, entry, shot_id=None):
+    ids = [shot_id] if shot_id else entry['shotIds']
+    html = part(source, ids)
+    ranges = [item for item in entry.get('shotRanges', []) if item['id'] in ids]
+    if ranges:
+        labels = '、'.join(f"{x['id']} {x['shotStart']:g}–{x['shotEnd']:g} 秒" for x in ranges)
+        html = documents.markdown('**本段覆盖的镜内时码**　'+labels, source) + html
+    return html
+
+
+def segment_data(data, api, adopted_refs, part, *, summary=False):
+    segments={key:{**{name:item[name] for name in ('id','duration','shotIds')},
+                   'scriptHtml':segment_script(part,'脚本.md',item),
                    'scriptUrl':file_url(api,'脚本.md'),'videos':[]} for key,item in data['plan'].items()}
     for value in data['candidates'].values():
         item=segments.setdefault(value['id'],{'id':value['id'],'duration':0,'scriptHtml':'','videos':[]})
         if not scene_source(data['candidates'], value):
-            item['videos'].append(video(data,api,value,adopted_refs))
+            item['videos'].append(video(data,api,value,adopted_refs, summary=summary))
     for item in segments.values():
         item['planned']=not item['videos']
     return {'segments':list(segments.values()),'batches':[],'issues':[]}
@@ -209,12 +222,15 @@ def segment_data(data, api, adopted_refs, part):
 
 def items(projects,name,space_api):
     project=projects.project(name)
-    return [production_item(name, fields(document(project,'README.md'),'定位与当前进度'))]
+    identity, title = name.split('-', 1)
+    doc = read_document(project.parent.parent, project/'README.md', template('chloe-creative', '视频README模板.md'),
+                        {'identity': identity, 'title': title})
+    return [production_item(name, video_progress(doc))]
 
 
 def production_item(name, progress):
     status=progress['视频状态']
-    color={'制作中':'blue','待发布':'orange','已发布':'green'}[status]
+    color={'制作中':'blue','待发布':'orange','部分发布':'orange','已发布':'green'}[status]
     return {'kind':'group','name':name,'title':progress['视频名称'],'key':'README.md',
              'statusHtml':f'<span class="status-badge status-{color}">{status}</span>',
              'workStatusLabel':status,'hasArchive':False}
@@ -225,32 +241,38 @@ def apply_script_timing(context, script_shots, entry):
     shots = context['shots']
     if context.get('shotTimingSource') == 'recorded' or not shots or len(shots) != len(entry['shotIds']):
         return
-    fields_by_id = {shot['fields']['镜号']: shot['fields'] for shot in script_shots}
-    spans = []
-    for identity in entry['shotIds']:
-        fields = fields_by_id[identity]
-        interval = re.fullmatch(r'\s*((?:\d+:){1,2}\d+(?:\.\d+)?)\s*[-–—]\s*((?:\d+:){1,2}\d+(?:\.\d+)?)\s*秒?\s*', fields['时间'])
-        if not interval:
+    if ranges := entry.get('shotRanges'):
+        timing = [(span['start'], span['duration']) for span in ranges]
+    else:
+        fields_by_id = {shot['fields']['镜号']: shot['fields'] for shot in script_shots}
+        if any(identity not in fields_by_id for identity in entry['shotIds']):
             return
-        start, end = (sum(float(part) * 60 ** power for power, part in enumerate(value.split(':')[::-1]))
-                      for value in interval.groups())
-        duration = float(fields['时长'].removesuffix('秒').strip())
-        if end <= start or not isclose(end - start, duration, abs_tol=1e-6) or (spans and not isclose(start, spans[-1][1], abs_tol=1e-6)):
+        spans = []
+        for identity in entry['shotIds']:
+            fields = fields_by_id[identity]
+            interval = re.fullmatch(r'\s*((?:\d+:){1,2}\d+(?:\.\d+)?)\s*[-–—]\s*((?:\d+:){1,2}\d+(?:\.\d+)?)\s*秒?\s*', fields['时间'])
+            if not interval:
+                return
+            start, end = (sum(float(part) * 60 ** power for power, part in enumerate(value.split(':')[::-1]))
+                          for value in interval.groups())
+            duration = float(fields['时长'].removesuffix('秒').strip())
+            if end <= start or not isclose(end-start, duration, abs_tol=1e-6) or (spans and not isclose(start, spans[-1][1], abs_tol=1e-6)):
+                return
+            spans.append((start, end))
+        origin = spans[0][0]
+        if not isclose(spans[-1][1]-origin, entry['duration'], abs_tol=1e-6):
             return
-        spans.append((start, end))
-    origin = spans[0][0]
-    if not isclose(spans[-1][1] - origin, entry['duration'], abs_tol=1e-6):
-        return
-    for shot, (start, end) in zip(shots, spans):
-        if shot['duration'] is not None and (not isclose(shot['duration'], end - start, abs_tol=1e-6)
-                or not isclose(shot['start'], start - origin, abs_tol=1e-6)):
+        timing = [(start-origin, end-start) for start, end in spans]
+    for shot, (start, duration) in zip(shots, timing):
+        if shot['duration'] is not None and (not isclose(shot['duration'], duration, abs_tol=1e-6)
+                or not isclose(shot['start'], start, abs_tol=1e-6)):
             return
-    for shot, (start, end) in zip(shots, spans):
-        shot.update(start=start - origin, duration=end - start)
+    for shot, (start, duration) in zip(shots, timing):
+        shot.update(start=start, duration=duration)
     context['shotTimingSource'] = 'plan'
 
 
-def detail(projects,name,space_api,work,view=None,**kwargs):
+def detail(projects,name,space_api,work,view=None,summary=False,**kwargs):
     project=projects.project(name);check_work(project,work)
     if view=='archive':
         raise FileNotFoundError('本视频无独立归档入口')
@@ -267,23 +289,60 @@ def detail(projects,name,space_api,work,view=None,**kwargs):
         return render_part(source, tuple(ids))
 
     current=script_view('脚本.md')
-    segments=segment_data(data, api, adopted_refs, part)['segments']
+    segments=segment_data(data, api, adopted_refs, part, summary=summary)['segments']
     videos_by_revision={(row['id'], v['stage'], v['run']): v for row in segments for v in row['videos']}
     rounds=[]
     standalone_songssx = set()
     for item in data['rounds'].values():
+        review_outputs=[]
+        for output in item.get('review_outputs',[]):
+            if 'playback' in output:
+                continue
+            if 'postprocess' in output:
+                review_outputs.append(review_output(project, output, lambda key: file_url(api, key)))
+                continue
+            reference=media_reference(data['root'],project/'制作记录.md',output['resource'])
+            review_outputs.append({'kind':'video','name':output['label'],'url':resource_file(data,api,reference)})
+        record = ref(project, api, project/'制作记录.md')
+        if 'postproduction' in item:
+            base = item['base_round']
+            source_view = rounds[base-1]
+            value, = item['values']
+            kind = item['postproduction']['kind']
+            path = (data['root']/value['ref']['file']).relative_to(project).as_posix()
+            main = playback_video(project, {'file':path, 'playback':{'run':value['run'], 'stage':value['stage']}})
+            if main['url']:
+                main['url'] = api+'/files/'+main['url']
+            main['previewNote'] = f'{kind} · 来源第{base}轮'
+            description = f'{kind} · 来源第{base}轮。{item["note"]}'
+            segments_view = [{**{key:value[key] for key in ('id', 'duration', 'run', 'stage')},
+                              'key':main['key'], 'label':'整片', 'outputDuration':value['duration'],
+                              'videos':[], 'shotIds':[], 'scriptHtml':documents.markdown(description, project/'制作记录.md'),
+                              'scriptUrl':record['url']}]
+            workflow = source_view.get('workflow', 'songssx' if source_view.get('songssx') else 'aimixer')
+            timings = item['edit_intervals']
+            if timings:
+                whole = segments_view[0]
+                segments_view = [{**whole, 'id': cut['id'], 'label': f'第{index}段',
+                                  'duration': cut['end'] - cut['start'],
+                                  'outputDuration': cut['end'] - cut['start']}
+                                 for index, cut in enumerate(timings, 1)]
+            rounds.append({'number':item['number'], 'created_at':item['created_at'], 'note':description,
+                           'episodeRound':True, 'script':source_view['script'], 'storyboard':source_view['storyboard'],
+                           'segments':segments_view, 'record':record, 'issues':[], 'reviewOutputs':review_outputs,
+                           'workflow':workflow, 'songssx':{'recorded':True, 'video':main, 'segments':timings}})
+            continue
         script=script_view(item['script'])
         values=[]; contexts={}; issues=[]
         source=item['scene_source']
         for entry in item['values']:
-            html=part(item['script'],entry['shotIds'])
+            html=segment_script(part,item['script'],entry)
             values.append({**{key:entry[key] for key in ('id','duration','stage','run','carried','shotIds')},
                            'scriptHtml':html,'scriptUrl':script['url']})
             # Keep original execution context attached to its actual script, never the current draft.
             if source:
                 context=contexts[entry['id']]=empty_context(None)
-                context['shots']=[{'id':identity,'html':part(item['script'],[identity]),
-                                   'start':None,'duration':None}
+                context['shots']=[{'id':identity,'start':None,'duration':None}
                                   for identity in entry['shotIds']]
             else:
                 target=videos_by_revision[entry['id'],entry['stage'],entry['run']]
@@ -294,7 +353,7 @@ def detail(projects,name,space_api,work,view=None,**kwargs):
                 context['issues']=[issue for issue in context['issues'] if issue!='执行记录未关联分镜快照；这里展示当次实际提示词中的镜头描述。']
                 if len(context['shots'])==len(entry['shotIds']):
                     for shot,identity in zip(context['shots'],entry['shotIds']):
-                        shot.update(id=identity,html=part(item['script'],[identity]))
+                        shot.update(id=identity,html=segment_script(part,item['script'],entry,identity))
                 script_shots=shot_rows(item['script'])
                 apply_script_timing(context, script_shots, entry)
                 context['dialogues']=[]
@@ -305,18 +364,9 @@ def detail(projects,name,space_api,work,view=None,**kwargs):
                         speaker,separator,original=line.partition('：')
                         if separator and original.strip():
                             context['dialogues'].append({'shot':identity,'index':len(context['dialogues']),'speaker':speaker.strip(),'original':original.strip()})
-        review_outputs=[]
-        for output in item.get('review_outputs',[]):
-            if 'playback' in output:
-                continue
-            if 'postprocess' in output:
-                review_outputs.append(review_output(project, output, lambda key: file_url(api, key)))
-                continue
-            reference=media_reference(data['root'],project/'制作记录.md',output['resource'])
-            review_outputs.append({'kind':'video','name':output['label'],'url':resource_file(data,api,reference)})
         round_view={'number':item['number'],'created_at':item['created_at'],'note':item['note'],
                        'episodeRound':True,'script':script,'storyboard':script,'segments':values,
-                       'record':ref(project,api,project/'制作记录.md'),'issues':issues,'reviewOutputs':review_outputs}
+                       'record':record,'issues':issues,'reviewOutputs':review_outputs}
         if not source:
             generation = [upstream_candidate(data['candidates'], entry) if entry['stage'] == '后处理' else entry
                           for entry in item['values']]
@@ -373,6 +423,8 @@ def detail(projects,name,space_api,work,view=None,**kwargs):
         productionTask=ref(project,api,project/'制作记录.md'),roundHistory=ref(project,api,project/'制作轮次.json'),
         directorSheets={'whole':director_sheets(data,api)},productionComplete=False,productionIssues=[],
         workStatus={'label':progress['当前阶段'],'summaryHtml':'','deliverySummary':'','record':ref(project,api,project/'README.md')})
+    if any('shotRanges' in entry for entry in data['plan'].values()):
+        result['segmentPlanHasShotContinuations'] = True
     recorded_segments = {(row['id'], video['stage'], video['run']) for row in segments
                          for video in row['videos'] if video['url'] or video['taskStateUrl']}
     candidate_workflows = set()
@@ -385,8 +437,8 @@ def detail(projects,name,space_api,work,view=None,**kwargs):
         if ((value['id'], value['stage'], value['run']) in recorded_segments
                 or value['record']['任务ID'] not in MISSING):
             recorded_workflows.add(workflow)
-    if any(round_.get('songssx', {}).get('recorded') for round_ in rounds):
-        recorded_workflows.add('songssx')
+    recorded_workflows.update(round_.get('workflow', 'songssx') for round_ in rounds
+                              if round_.get('songssx', {}).get('recorded'))
     result['productionWorkflows'] = [workflow for workflow in ('aimixer', 'songssx') if workflow in recorded_workflows]
     if not result['productionWorkflows']:
         result['productionWorkflow'] = 'aimixer' if 'aimixer' in candidate_workflows else 'songssx'
@@ -412,7 +464,7 @@ def director_sheets(data,api):
 def validate_notes(project,work,identities,changes,view=None):
     check_work(project,work);data=state(project)
     if view=='archive':raise ValueError('不可写入归档意见')
-    rounds={n:{(v['id'],v['stage'],v['run']) for v in r['values']} for n,r in data['rounds'].items()}
+    rounds={n:review_segment_keys(row) for n,row in data['rounds'].items()}
     if any(r.number not in rounds for r in changes.rounds) or any((n.segment,n.stage,n.run) not in identities and
           (n.roundNumber,n.segment,n.stage,n.run) not in identities or
           n.roundNumber is not None and (n.segment,n.stage,n.run) not in rounds.get(n.roundNumber,set()) for n in changes.notes):
