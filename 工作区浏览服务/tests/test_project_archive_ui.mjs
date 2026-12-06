@@ -10,6 +10,7 @@ const { chromium } = require('playwright');
 const { createServer } = await import(require.resolve('vite'));
 const react = (await import(require.resolve('@vitejs/plugin-react'))).default;
 const version = JSON.parse(await readFile(new URL('../frontend/package.json', import.meta.url))).version;
+const restorePath = `我的应用数据/bdpan/Codex项目归档/示例电脑/示例空间/${'LongArchiveName'.repeat(8)}.tar.gz`;
 const screenshots = await mkdtemp(path.join(os.tmpdir(), 'studio-project-archive-'));
 const server = await createServer({ configFile: false, root: fileURLToPath(new URL('../frontend', import.meta.url)),
   plugins: [react()], define: { __APP_VERSION__: JSON.stringify(version) }, server: { host: '127.0.0.1', port: 0 } });
@@ -28,7 +29,8 @@ try {
       { id: '进行中的项目', name: '进行中的项目' },
       ...space.reasons.map((reason, index) => ({ id: `归档项目${index + 1}`, name: `归档项目${index + 1}`,
         ...(space.id === 'chloe' && index === 0 ? { detailsAvailable: false } : {}),
-        archive: { status: 'archived', reason, archivedAt: '2026-11-08T12:00:00+08:00', restoredAt: '无' } })),
+        archive: { status: 'archived', reason, archivedAt: '2026-11-08T12:00:00+08:00', restoredAt: '无',
+          ...(index === 0 ? { diskCleanup: { releasedBytes: 536870912, restorePath } } : {}) } })),
     ] }));
     let fail = false;
     await page.route('**/api/**', route => {
@@ -58,10 +60,14 @@ try {
       await page.getByRole('option', { name: space.reasons[0], exact: true }).click();
       await page.waitForFunction(count => document.querySelectorAll('.project-card').length === count, 1);
       assert.equal(await page.locator('.project-card').count(), 1);
-      assert.match(await page.locator('.project-card').innerText(), /01-归档项目1/);
-      assert.ok((await page.locator('.project-card').innerText()).includes(space.reasons[0]));
       const archiveCard = page.locator('article.project-card');
       assert.equal(await archiveCard.count(), 1);
+      assert.equal(await archiveCard.getByRole('heading').innerText(), '归档项目1');
+      assert.deepEqual(await archiveCard.locator('dt').allTextContents(), ['归档原因', '归档时间', '腾盘状态', '实际释放', '百度网盘找回路径']);
+      assert.equal(await archiveCard.locator('dd').first().innerText(), space.reasons[0]);
+      assert.equal(await archiveCard.locator('time').getAttribute('datetime'), '2026-11-08T12:00:00+08:00');
+      assert.deepEqual(await archiveCard.locator('dd').allTextContents().then(items => items.slice(2)), ['已腾盘', '512.00 MiB', restorePath]);
+      assert.ok(await archiveCard.locator('dd').last().evaluate(el => el.scrollWidth <= el.clientWidth + 1));
       assert.equal(await archiveCard.getAttribute('tabindex'), null);
       assert.equal(await archiveCard.locator('a, button').count(), 0);
       assert.doesNotMatch(await archiveCard.innerText(), /→/);
@@ -76,6 +82,9 @@ try {
       await page.getByRole('option', { name: '全部原因', exact: true }).click();
       await page.waitForFunction(count => document.querySelectorAll('.project-card').length === count, 2);
       assert.equal(await page.locator('.project-card').count(), 2);
+      const untouched = page.locator('article.project-card').filter({ has: page.getByRole('heading', { name: '归档项目2', exact: true }) });
+      assert.deepEqual(await untouched.locator('dt').allTextContents(), ['归档原因', '归档时间', '腾盘状态']);
+      assert.equal(await untouched.locator('dd').last().innerText(), '未腾盘');
       await page.getByRole('button', { name: '查看项目总索引', exact: true }).click();
       await page.getByRole('dialog').getByText(space.id + ' 隔离索引', { exact: true }).waitFor();
       await page.keyboard.press('Escape');

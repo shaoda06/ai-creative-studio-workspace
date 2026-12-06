@@ -104,6 +104,10 @@ try {
     const archivedEntries = showcase.getByRole('region', { name: '归档项目卡片', exact: true });
     assert.equal(await archivedEntries.getByRole('article').count(), 2);
     assert.equal(await archivedEntries.getByRole('link').count(), 0);
+    assert.equal(await archivedEntries.locator('article').first().locator('dd').nth(2).innerText(), '已腾盘');
+    assert.equal(await archivedEntries.locator('article').last().locator('dd').last().innerText(), '未腾盘');
+    assert.ok(await archivedEntries.locator('article').first().locator('dd').last().evaluate(el => el.scrollWidth <= el.clientWidth + 1),
+      `${width}px / 归档找回路径完整换行`);
     for (const entry of await archivedEntries.getByRole('article').all()) await contained(entry, `${width}px / 归档项目卡片`);
     const compactEntries = showcase.getByRole('region', { name: '紧凑入口卡片', exact: true }).getByRole('link');
     assert.deepEqual(await compactEntries.first().evaluate(el => {

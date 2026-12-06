@@ -262,17 +262,31 @@ class WorkspaceTests(HttpTestCase):
     def test_tree_and_file_boundaries(self):
         root = self.other / 'projects/同名项目'
         (root / '.private').write_text('hidden')
-        (root / 'escape.md').symlink_to(self.primary / 'projects/同名项目/说明.md')
         response = self.client.get(self.api + '/projects/同名项目')
         self.assertEqual(response.status_code, 200)
         names = [item['name'] for item in response.json()['files']]
         self.assertIn('子目录', names)
         self.assertNotIn('.private', names)
-        self.assertNotIn('escape.md', names)
-        for path in ['../../primary/projects/同名项目/说明.md', '.private', 'escape.md']:
+        for path in ['../../primary/projects/同名项目/说明.md', '.private']:
             self.assertEqual(self.client.get(self.api + '/projects/同名项目/document', params={'path': path}).status_code, 404)
         response = self.client.get(self.api + '/projects/同名项目/files/说明.md')
         self.assertIn('sandbox', response.headers['content-security-policy'])
+
+    def test_symlink_cannot_escape_its_workspace(self):
+        root = self.other / 'projects/同名项目'
+        try:
+            (root / 'escape.md').symlink_to(self.primary / 'projects/同名项目/说明.md')
+        except OSError as error:
+            if getattr(error, 'winerror', None) == 1314:
+                self.skipTest('Windows未授予创建符号链接的权限')
+            raise
+
+        response = self.client.get(self.api + '/projects/同名项目')
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('escape.md', [item['name'] for item in response.json()['files']])
+        self.assertEqual(self.client.get(self.api + '/projects/同名项目/document',
+                                        params={'path': 'escape.md'}).status_code, 404)
+        self.assertEqual(self.client.get(self.api + '/projects/同名项目/files/escape.md').status_code, 404)
 
     def test_task_handlers_select_the_owning_store(self):
         self.assertEqual(self.client.get('/api/comfy/tasks').json()['tasks'], [{'id': 'nora'}])
